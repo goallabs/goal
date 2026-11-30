@@ -46,6 +46,39 @@ describe('keyed lists', () => {
     expect(after[0].querySelectorAll('input')[1].value).toBe('');
     l.to([row(1, 'one', true), row(2, 'a &amp; <i>c</i>'), row(3)]);
     expect(after[0].getAttribute('class')).toBe('');
+    const custom = setup([[1, 1, 0, 'hi']], [[1, [], 'data-x']]);
+    custom.to([[1, 1, 0, 'bye']]);
+    expect(custom.lis()[0].getAttribute('data-x')).toBe('bye');
+    l.to([row(1, 42), row(2, 'a &amp; <i>c</i>'), row(3), row(4, 99), row(5, 'five', 'c', true, 'val')]);
+    expect(l.labels()[0]).toBe('42');
+    expect(l.labels()[3]).toBe('99');
+    expect(after[0].parentNode.children[4].querySelectorAll('input')[1].value).toBe('val');
+    const big = setup([]);
+    big.to(Array.from({ length: 501 }, (_, i) => row(i + 1)));
+    expect(big.lis().length).toBe(501);
+    big.to(Array.from({ length: 501 }, (_, i) => row(i + 1000)));
+    expect(big.labels()[0]).toBe('r1000');
+    // Multi-level element paths in row templates ([1, 0] and deeper/other [0, 1])
+    const ntpl = (v) => `<li><b><i></i><u>${v[3]}</u></b><span><a>${v[4]}</a></span></li>`;
+    const nparts = [
+      [0, [0, 1]],
+      [0, [1, 0]],
+    ];
+    const nested = setup([], nparts);
+    const d2 = nested.d;
+    d2.body.innerHTML = `<ul><!--0.0--><!--/--></ul>`;
+    const ul2 = d2.querySelector('ul');
+    const c2 = ul2.firstChild;
+    const mk = (rows) => rows.map(([k, a, b]) => [k, k, 0, a, b]);
+    const r501 = Array.from({ length: 501 }, (_, i) => [i + 1, `u${i}`, `a${i}`]);
+    _$lp(d2, c2, [], mk(r501), ntpl, nparts);
+    expect(ul2.querySelector('u').textContent).toBe('u0');
+    expect(ul2.querySelector('a').textContent).toBe('a0');
+    const r501b = Array.from({ length: 501 }, (_, i) => [i + 1000, `v${i}`, `b${i}`]);
+    _$lp(d2, c2, mk(r501), mk(r501b), ntpl, nparts);
+    expect(ul2.querySelector('a').textContent).toBe('b0');
+    _$lp(d2, c2, mk(r501b), mk([[1000, 'u1', 'a1'], ...r501b.slice(1)]), ntpl, nparts);
+    expect(ul2.querySelector('a').textContent).toBe('a1');
   });
 
   it('adds, removes, swaps and clears with as few moves as it can', () => {
@@ -166,6 +199,8 @@ describe('keyed lists', () => {
     const l = setup([row(1, ''), row(2, 'a <i>b</i>')]);
     l.to([row(1, 'x'), row(2, 'plain')]);
     expect(l.labels()).toEqual(['x', 'plain']);
+    l.to([row(3, 'new <i>tag</i>')]);
+    expect(l.labels()).toEqual(['new <i>tag</i>']);
   });
 
   it('puts the new markup into a changed row whose values have no fixed place, keeping its nodes', () => {
@@ -181,6 +216,9 @@ describe('keyed lists', () => {
     expect(l.lis()).toEqual([n2, n1]);
     l.to([row(2), row(1, 'moved'), row(3)]); // a new row, made from the template
     expect(l.labels()).toEqual(['r2', 'moved', 'r3']);
+    l.to([row(1), row(2), row(3), row(4)]);
+    l.to([row(1), row(5), row(3), row(2), row(4)]); // middle insert + reorder without parts
+    expect(l.labels()).toEqual(['r1', 'r5', 'r3', 'r2', 'r4']);
   });
 });
 

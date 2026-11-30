@@ -13,13 +13,14 @@ describe('rt helpers', () => {
     expect(_$h(_$m('<b>x</b>'))).toBe('<b>x</b>');
     expect(String(_$m('<i></i>'))).toBe('<i></i>');
     expect(_$h(['a<', _$m('<br>'), 3, null, [false, 'z']])).toBe('a&lt;<br>3z');
+    expect(_$h({ toString: () => '<x>' })).toBe('&lt;x&gt;');
     expect([_$h(null), _$h(undefined), _$h(true), _$h(false), _$h(0)]).toEqual(['', '', '', '', '0']);
   });
 
   it('lets through relative and http(s)/mailto/tel URLs only', () => {
     for (const ok of ['/a', 'b?c=1', '#top', 'https://x.org', 'HTTP://x', 'mailto:a@b.c', 'tel:+1', '//cdn.x/a.png', ''])
       expect(_$u(ok)).toBe(ok);
-    for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:x', 'data:text/html,x', 'vbscript:x', 'file:///etc/passwd'])
+    for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:x', 'java\x7fscript:x', 'data:text/html,x', 'vbscript:x', 'file:///etc/passwd'])
       expect(_$u(bad)).toBe('about:invalid#blocked');
     expect([_$u(null), _$u(undefined), _$u(true), _$u(false)]).toEqual([null, undefined, true, false]);
   });

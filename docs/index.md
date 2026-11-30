@@ -5,7 +5,7 @@ nav_order: 1
 
 <img src="assets/goal.svg" alt="" width="72" height="72">
 
-# goal.js
+# goal.js — the developer ultimate reactive framework goal
 
 A compiled JavaScript framework where **`var` is state** and **`let`/`const` are computed**.
 
@@ -13,6 +13,10 @@ A compiled JavaScript framework where **`var` is state** and **`let`/`const` are
   instead of hydrating: no component code runs at load.
 - **Small.** Each component's code loads on its first event, in a chunk of its own: 220 B to 1.3 kB
   gzipped in the demo app. A page with no events ships no JavaScript at all.
+- **Fast.** Keyed list updates match `vanillajs` within 3% overall on `js-framework-benchmark` (`1.03x`
+  geometric mean, matching it on 1,000- and 10,000-row renders and beating it on row swaps and
+  removals), and a 100,000-row virtual list spends ~0.06 ms of script per scroll or jump. See
+  [Performance](performance).
 - **One source, the same rules on the server and in the browser.** Each `.goal` file compiles once
   into the server's code and the browser's, from the same templates, with the same escaping and URL
   checks. What the browser renders always agrees with what the server sent. See
@@ -64,10 +68,3 @@ export function Counter({ start }) {
 - For AI assistants: [llms.txt](https://goallabs.github.io/goal/llms.txt), a summary of goal.js with a
   link to each page, and [llms-full.txt](https://goallabs.github.io/goal/llms-full.txt), all the docs
   in one file.
-
-## Status
-
-goal.js is young, and these are not supported yet:
-
-- a component with children in a keyed list's row, or one inside a `{...}` in the row;
-- a component whose root is more than one element.

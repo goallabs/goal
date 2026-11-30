@@ -30,7 +30,13 @@ export function hmr(d, w, connect = (url) => new w.EventSource(url)) {
     d.body.append(box);
   };
   const events = (doc) => JSON.parse(doc.querySelector('meta[name="goal-events"]')?.content || '[]');
-  const roots = () => [...d.querySelectorAll('[m-c]')];
+  const roots = () => {
+    const out = [];
+    const w = d.createTreeWalker(d.body, 129);
+    for (let n; (n = w.nextNode()); )
+      if ((n.nodeType === 1 && n.hasAttribute('m-c')) || (n.nodeType === 8 && n.data.startsWith('$g '))) out.push(n);
+    return out;
+  };
 
   // Where the focused element is, to find it again in the new body: by its id, or by the way down to
   // it from its component's root (the nth in the page) or from the body, and its tag. Its caret too.
@@ -52,7 +58,11 @@ export function hmr(d, w, connect = (url) => new w.EventSource(url)) {
 
   async function update() {
     const kept = []; // in the page's order: which component, and its state now
-    for (const el of roots()) kept.push({ c: el.getAttribute('m-c').split('?')[0], s: el.$s ?? JSON.parse(el.getAttribute('m-s') || '{}') });
+    for (const el of roots())
+      if (el.nodeType === 8) {
+        const g = el.$g ?? JSON.parse(el.data.slice(3));
+        kept.push({ c: g[1].split('?')[0], s: el.$s ?? g[2] ?? {} });
+      } else kept.push({ c: el.getAttribute('m-c').split('?')[0], s: el.$s ?? JSON.parse(el.getAttribute('m-s') || '{}') });
     const header = JSON.stringify(kept);
     if (header.length > 8000) return w.location.reload(); // more than a request header should carry
     const res = await w.fetch(w.location.href, { headers: { 'x-goal-hmr': header } });

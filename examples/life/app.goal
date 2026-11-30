@@ -1,0 +1,38 @@
+import { ROWS, COLS, PRESETS, createGrid } from './lib/life.js';
+import { initialSnapshots } from './actions.goal';
+import { LifeBoard } from './components/LifeBoard.goal';
+
+route GET / {
+  const reqPreset = String(request.query.preset ?? 'gun');
+  const preset = PRESETS.some((p) => p.id === reqPreset) ? reqPreset : 'gun';
+  const cells = createGrid(preset, ROWS, COLS);
+
+  return (
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Conway's Game of Life · goal.js</title>
+        <link rel="stylesheet" href="/style.css" />
+      </head>
+      <body>
+        <main>
+          <header class="top">
+            <div>
+              <h1>Conway's Game of Life</h1>
+              <p>Server-rendered on initial load, resumable on interaction, with scoped styles and server snapshots.</p>
+            </div>
+            <span class="pill">44 × 28 grid · goal.js</span>
+          </header>
+          <LifeBoard
+            initialCells={cells}
+            rows={ROWS}
+            cols={COLS}
+            initialPreset={preset}
+            initialSnapshots={initialSnapshots()}
+          />
+        </main>
+      </body>
+    </html>
+  );
+}

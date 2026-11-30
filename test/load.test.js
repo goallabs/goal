@@ -242,6 +242,30 @@ describe('call() in the browser', () => {
     expect(s.value).toBe(1);
     expect(Object.keys(s)).toEqual(['value', 'loading', 'error', 'a', 'q']); // reload and cancel aren't state
   });
+
+  it('answers call() inside a fragment-root component via goal:set', async () => {
+    const { $, fire } = await mount(
+      `server function echo(x) { return 'got:' + x; }
+      export function Frag() {
+        var q = 'a';
+        var res = call(echo(q));
+        return <><input value={q} oninput={(e) => (q = e.target.value)} /><output>{res.value}</output></>;
+      }`,
+      'Frag',
+    );
+    expect($('output').textContent).toBe('got:a');
+    const s = server();
+    fire('input', 'input', { value: 'b' });
+    await vi.waitFor(() => expect(s.reqs).toHaveLength(1));
+    s.answer(0, 'got:b');
+    await vi.waitFor(() => expect($('output').textContent).toBe('got:b'));
+    // Unmounted fragment before response arrives skips goal:set gracefully
+    fire('input', 'input', { value: 'c' });
+    await vi.waitFor(() => expect(s.reqs).toHaveLength(2));
+    document.body.innerHTML = '';
+    s.answer(1, 'late');
+    await new Promise((r) => setTimeout(r, 10));
+  });
 });
 
 describe('call() rules', () => {

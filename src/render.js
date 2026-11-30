@@ -5,13 +5,17 @@
 
 import { _$e } from './rt.js';
 
-/** Writes only the props a component's browser code reads, so the rest never reaches the page. */
-export const _$pa = (props, keys) => {
-  if (!keys.length) return '';
+const pick = (props, keys) => {
   const o = {};
   for (const k of keys) if (Object.hasOwn(props, k)) o[k] = props[k];
-  return ` m-p="${_$e(JSON.stringify(o))}"`;
+  return o;
 };
+
+/** Writes only the props a component's browser code reads, so the rest never reaches the page. */
+export const _$pa = (props, keys) => (keys.length ? ` m-p="${_$e(JSON.stringify(pick(props, keys)))}"` : '');
+
+/** Same props object for a fragment comment root. */
+export const _$po = (props, keys) => (keys.length ? pick(props, keys) : null);
 
 /** A render: numbers component instances, collects the page's events, and holds the CSRF token. */
 export const _$ctx = (t = '') => ({
@@ -52,22 +56,41 @@ export const _$B = {
     if (this.c[id]) return this.c[id];
     const r = this.s;
     const d = r.ownerDocument;
-    const w = d.createTreeWalker(r, 128);
+    const ri = r.getAttribute('m-i');
+    const w = d.createTreeWalker(r.nodeType === 8 ? r.parentNode : r, 128);
+    if (r.nodeType === 8) w.currentNode = r;
     let c;
-    while ((c = w.nextNode()) && c.data !== `${r.getAttribute('m-i')}.${n}`);
-    const top = []; // the hole's elements
-    for (let x = c.nextSibling; x.nodeType !== 8 || x.data !== '/'; x = x.nextSibling) if (x.nodeType === 1) top.push(x);
-    // What matches `q` straight in `at`, the keyed row found so far (the hole itself when null): the
+    while ((c = w.nextNode()) && c.data !== `${ri}.${n}`);
+    const top = []; // the hole's nodes
+    for (let x = c.nextSibling; x.nodeType !== 8 || x.data !== '/'; x = x.nextSibling) top.push(x);
+    const elems = top.filter((x) => x.nodeType === 1);
+    // What matches `match` straight in `at`, the keyed row found so far (the hole itself when null): the
     // nearest keyed row `near` gives for it is `at` (none inside the hole)
     let at = null;
-    const find = (q, near) =>
-      (at ? [at, ...at.querySelectorAll(q)] : top.flatMap((t) => [t, ...t.querySelectorAll(q)])).filter((y) => y.matches(q)).filter((y) => {
+    const find = (match, near) => {
+      const out = [];
+      const check = (y) => {
+        if (!match(y)) return;
         const p = near(y);
-        return at ? p === at : !p || !top.some((t) => t.contains(p));
-      });
-    for (const k of keys) if (!(at = find('[m-k]', (y) => y.parentElement.closest('[m-k]')).find((y) => y.getAttribute('m-k') === String(k)))) break; // a new row: its components start as written
-    const q = keys.length && !at ? [] : find('[m-c]', (y) => y.closest('[m-k]'));
+        if (at ? p === at : !p || !elems.some((t) => t.contains(p))) out.push(y);
+      };
+      for (const t of at ? [at] : top) {
+        check(t);
+        if (t.nodeType === 1) {
+          const tw = d.createTreeWalker(t, 129);
+          for (let y; (y = tw.nextNode()); ) check(y);
+        }
+      }
+      return out;
+    };
+    for (const k of keys)
+      if (!(at = find((y) => y.nodeType === 1 && y.hasAttribute('m-k'), (y) => y.parentElement.closest('[m-k]')).find((y) => y.getAttribute('m-k') === String(k)))) break; // a new row: its components start as written
+    const q =
+      keys.length && !at
+        ? []
+        : find((y) => (y.nodeType === 1 && y.hasAttribute('m-c')) || (y.nodeType === 8 && y.data.startsWith('$g ')), (y) => (y.nodeType === 1 ? y : y.parentElement)?.closest('[m-k]'));
     const b = this;
+    const meta = (x) => (x.$g ??= JSON.parse(x.data.slice(3)));
     return (this.c[id] = {
       get i() {
         return b.i;
@@ -78,10 +101,10 @@ export const _$B = {
       t: d.querySelector('meta[name="goal-csrf"]').content, // a page with components that run has it
       e: (list) => d.dispatchEvent(new CustomEvent('goal:listen', { detail: list })),
       k: (chunk) => {
-        const j = q.findIndex((x) => x.getAttribute('m-c').split('?')[0] === chunk);
+        const j = q.findIndex((x) => (x.nodeType === 8 ? meta(x)[1] : x.getAttribute('m-c')).split('?')[0] === chunk);
         if (j < 0) return null;
         const [x] = q.splice(j, 1); // only that one: a component's children render before it, but come after it in the page
-        return x.$s ?? JSON.parse(x.getAttribute('m-s')); // only a component with state asks
+        return x.$s ?? (x.nodeType === 8 ? meta(x)[2] : JSON.parse(x.getAttribute('m-s'))); // only a component with state asks
       },
     });
   },

@@ -134,7 +134,7 @@ describe('state and computeds', () => {
     const r = compile('export function A() { var n = 0; return <p onclick={() => n++}>{n}</p>; }');
     expect(r.server).toContain('m-c="/A.js"');
     expect(r.server).toContain('from "goaljs/rt"');
-    expect(() => compile('function A() { return <>x</>; }')).toThrow('input.goal:1:');
+    expect(() => compile('function A() { return 1; }')).toThrow('input.goal:1:');
   });
 });
 
@@ -966,9 +966,9 @@ describe('errors', () => {
     ['function A() { return <p onclick={async () => 1}/>; }', 'no async in components'],
     ['function A() { var d; return <p onclick={() => fetch("/x")}/>; }', 'call a server function instead of fetch'],
     ['function A(a, b) { return <p/>; }', 'takes one parameter'],
-    ['function A() {}', 'ends with `return <element>`'],
-    ['function A() { const x = 1; }', 'ends with `return <element>`'],
-    ['function A() { return <>x</>; }', 'ends with `return <element>`'],
+    ['function A() {}', 'ends with `return <element>` or `return <>...</>`'],
+    ['function A() { const x = 1; }', 'ends with `return <element>` or `return <>...</>`'],
+    ['function A() { return 1; }', 'ends with `return <element>` or `return <>...</>`'],
     ['function A() { if (1) return <a/>; return <p/>; }', 'one return, at the end'],
     ['function A() { var { a } = {}; return <p/>; }', 'one name at a time'],
     ['function A() { if (1) { var a = 1; } return <p/>; }', 'at the top of the component'],
@@ -979,10 +979,8 @@ describe('errors', () => {
     ['function A() { var a = 1; return <p onclick={() => { [a] = [2]; }}/>; }', 'not by destructuring'],
     ['function A() { let a = 1; return <p onclick={() => { a = 2; }}/>; }', 'Declare it with `var`'],
     ['function A() { return <x.y/>; }', 'plain tag names'],
-    ['function A() { return <B/>; }', "a component's root is an element"],
     ['function A() { var xs = []; return <ul>{xs.map((x) => <B key="k" onx={() => 1} />)}</ul>; }', 'a key is an expression: key={x.id}'],
-    ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}>{x ? <B /> : null}</li>)}</ul>; }', "<B> can't go inside {...} in a keyed list's row yet"],
-    ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}><B>hi</B></li>)}</ul>; }', "<B> in a keyed list's row takes props, not children, yet"],
+    ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}>{x.sub.map((y) => <B onpick={() => y} />)}</li>)}</ul>; }', 'put the handler on an element of the list row'],
     ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}><B {...x} /></li>)}</ul>; }', 'spread props are not supported yet'],
     ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}><B a:b="1" /></li>)}</ul>; }', 'namespaced props are not supported'],
     ['function A() { var xs = []; return <ul>{xs.map((x) => <li key={x}><B onpick="go()" /></li>)}</ul>; }', 'onpick takes a function'],

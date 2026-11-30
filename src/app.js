@@ -16,7 +16,7 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { isHtml, _$e, _$ok } from './rt.js';
 import { _$ctx } from './render.js';
@@ -41,7 +41,21 @@ const HTML = 'text/html; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
 const SAFE = new Set(['GET', 'HEAD']);
 const OVERRIDES = new Set(['PUT', 'PATCH', 'DELETE']);
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const REPLY = Symbol('reply');
+
+/** Builds a plain object from entries while ignoring prototype-polluting keys. */
+const safeFrom = (entries) => {
+  const out = {};
+  for (const [k, v] of entries) if (!UNSAFE_KEYS.has(k)) out[k] = v;
+  return out;
+};
+
+/** Parses JSON while stripping prototype-polluting keys at every depth. */
+const safeJson = (s) => JSON.parse(s, (k, v) => (UNSAFE_KEYS.has(k) ? undefined : v));
+
+/** Returns a validated Host / X-Forwarded-Host value, or empty string if malformed. */
+const safeHost = (h) => (typeof h === 'string' && h && !/[\s/\\@?#\u0000-\u001f\u007f]/.test(h) ? h : '');
 
 /** The headers every response carries. */
 export function securityHeaders(nonce, { csp, tls = false } = {}) {
@@ -65,6 +79,10 @@ export function securityHeaders(nonce, { csp, tls = false } = {}) {
 /** A cookie with safe defaults: HttpOnly, Secure, SameSite=Lax, the whole site. */
 export function serializeCookie(name, value, { httpOnly = true, secure = true, sameSite = 'Lax', path = '/', maxAge } = {}) {
   if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) throw new Error(`cookie name ${JSON.stringify(name)} has characters a cookie name can't have`);
+  if (/[\u0000-\u001f\u007f;]/.test(path)) throw new Error(`cookie path ${JSON.stringify(path)} has characters a cookie path can't have`);
+  if (!['Lax', 'Strict', 'None'].includes(sameSite)) throw new Error(`cookie sameSite must be Lax, Strict, or None, not ${JSON.stringify(sameSite)}`);
+  if (sameSite === 'None' && !secure) throw new Error('cookie with SameSite=None must be Secure');
+  if (maxAge !== undefined && !Number.isFinite(maxAge)) throw new Error('cookie maxAge must be a finite number');
   let s = `${name}=${encodeURIComponent(value)}; Path=${path}; SameSite=${sameSite}`;
   if (maxAge !== undefined) s += `; Max-Age=${Math.floor(maxAge)}`;
   if (httpOnly) s += '; HttpOnly';
@@ -73,25 +91,31 @@ export function serializeCookie(name, value, { httpOnly = true, secure = true, s
 }
 
 export function parseCookies(header = '') {
-  const out = {};
+  const pairs = [];
   for (const part of header.split(';').map((p) => p.trim())) {
     const i = part.indexOf('=');
     if (i < 1) continue;
     const name = part.slice(0, i).trim();
     const v = part.slice(i + 1).trim();
     try {
-      out[name] = decodeURIComponent(v);
+      pairs.push([name, decodeURIComponent(v)]);
     } catch {
-      out[name] = v;
+      pairs.push([name, v]);
     }
   }
-  return out;
+  return safeFrom(pairs);
 }
 
 /** Sends the user to another page on this site. `{ external: true }` allows another site. */
 export function redirect(url, { external = false, status = 303 } = {}) {
+  if (typeof url !== 'string' || /[\u0000-\u001f\u007f]/.test(url))
+    throw new Error(`redirect() URL has invalid characters: ${JSON.stringify(url)}`);
   if (!external && !/^\/(?![/\\])/.test(url))
     throw new Error(`redirect() goes to a path on this site, like /notes, not ${url}; pass { external: true } to leave the site`);
+  if (external && !/^(\/(?![/\\])|https?:\/\/)/i.test(url))
+    throw new Error(`redirect() external URL must use http: or https:, not ${url}`);
+  if (!Number.isInteger(status) || status < 300 || status > 399)
+    throw new Error(`redirect() status must be 3xx, not ${status}`);
   return { [REPLY]: true, status, headers: { location: url } };
 }
 
@@ -138,8 +162,8 @@ function badInput(request, input, api) {
   for (const [k, type] of Object.entries(input)) {
     if (k !== 'json')
       for (const [n, f] of Object.entries(type.fields)) {
-        const v = request[k][n];
-        if (f.type.k === 'number' && /^-?\d+(\.\d+)?$/.test(v)) request[k][n] = Number(v);
+        const v = Object.hasOwn(request[k], n) ? request[k][n] : undefined;
+        if (f.type.k === 'number' && /^-?\d+(\.\d+)?$/.test(v) && Number.isFinite(Number(v))) request[k][n] = Number(v);
         if (f.type.k === 'boolean' && /^(true|false|on)$/.test(v)) request[k][n] = v !== 'false';
       }
     wrong(request[k], type, k, found);
@@ -152,9 +176,11 @@ function badInput(request, input, api) {
 function wrong(v, x, at, found) {
   if (found.length >= 10) return;
   if (x.k === 'object' && v && typeof v === 'object' && !Array.isArray(v)) {
-    for (const [n, f] of Object.entries(x.fields))
-      if (v[n] != null) wrong(v[n], f.type, `${at}.${n}`, found);
-      else if (!f.optional && !_$ok(v[n], f.type)) found.push(`${at}.${n}: missing`);
+    for (const [n, f] of Object.entries(x.fields)) {
+      const val = Object.hasOwn(v, n) ? v[n] : undefined;
+      if (val != null) wrong(val, f.type, `${at}.${n}`, found);
+      else if (!f.optional && !_$ok(val, f.type)) found.push(`${at}.${n}: missing`);
+    }
   } else if (x.k === 'array' && Array.isArray(v)) v.forEach((y, i) => wrong(y, x.of, `${at}[${i}]`, found));
   else if (!_$ok(v, x)) found.push(`${at}: expected ${kind(x)}`);
 }
@@ -164,16 +190,17 @@ const kind = (x) =>
 
 export const notFound = () => ({ [REPLY]: true, status: 404, type: HTML, body: errorPage('Not found') });
 
-function sameSite(req, cookieToken, sent) {
+function sameSite(req, cookieToken, sent, { tls = false, trustProxy = false } = {}) {
   const origin = req.headers.origin;
   if (origin !== undefined) {
-    let host;
+    let u;
     try {
-      host = new URL(origin).host;
+      u = new URL(origin);
     } catch {
       return false;
     }
-    if (host !== req.headers.host) return false;
+    const expectedHost = safeHost((trustProxy && req.headers['x-forwarded-host']?.split(',').at(-1).trim()) || req.headers.host);
+    if (!expectedHost || u.host !== expectedHost || (tls && u.protocol !== 'https:')) return false;
   }
   const site = req.headers['sec-fetch-site'];
   if (site === 'same-origin') return true;
@@ -185,6 +212,11 @@ function sameSite(req, cookieToken, sent) {
 }
 
 function readBody(req, limit) {
+  const len = Number(req.headers['content-length']);
+  if (len > limit) {
+    req.resume();
+    return Promise.reject(Object.assign(new Error('body too large'), { status: 413 }));
+  }
   return new Promise((ok, no) => {
     const chunks = [];
     let n = 0;
@@ -208,10 +240,13 @@ function staticFile(dirs, pathname) {
   } catch {
     return null;
   }
+  if (rel.includes('\0') || rel.includes('\\') || /(?:^|\/)\.(?!well-known(?:\/|$))/.test(rel)) return null;
   for (const dir of dirs) {
     const root = resolve(dir);
     const f = resolve(root, '.' + rel);
-    if (f.startsWith(root + sep) && statSync(f, { throwIfNoEntry: false })?.isFile()) return f;
+    if (!f.startsWith(root + sep) || !statSync(f, { throwIfNoEntry: false })?.isFile()) continue;
+    const realRoot = realpathSync(root);
+    if (realpathSync(f).startsWith(realRoot + sep)) return f;
   }
   return null;
 }
@@ -230,7 +265,9 @@ function table(routes) {
 function param(r, name, seg, params) {
   if (r.types?.[name] !== 'number') return !!(params[name] = seg);
   if (!/^-?\d+(\.\d+)?$/.test(seg)) return false;
-  params[name] = Number(seg);
+  const n = Number(seg);
+  if (!Number.isFinite(n)) return false;
+  params[name] = n;
   return true;
 }
 
@@ -257,20 +294,24 @@ function match(routes, method, segs) {
  */
 function limiter(opts, trustProxy) {
   if (opts === false) return () => 0;
-  const { max = 120, window = 60_000 } = opts ?? {};
+  const { max = 120, window = 60_000, cap = 10_000 } = opts ?? {};
   const hops = trustProxy === true ? 1 : Number(trustProxy) || 0;
   const seen = new Map(); // client -> { n, end }
   let sweep = 0;
+  const prune = (now) => {
+    for (const [k, v] of seen) if (v.end <= now) seen.delete(k);
+    sweep = now + window;
+  };
   return (req, tenant) => {
     const now = Date.now();
-    if (now >= sweep) {
-      for (const [k, v] of seen) if (v.end <= now) seen.delete(k);
-      sweep = now + window;
-    }
+    if (now >= sweep) prune(now);
     const forwarded = hops && String(req.headers['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     const client = `${(hops && forwarded.at(-hops)) || req.socket.remoteAddress} ${tenant}`; // each tenant counts apart
     let c = seen.get(client);
-    if (!c || c.end <= now) seen.set(client, (c = { n: 0, end: now + window }));
+    if (!c || c.end <= now) {
+      if (!c && seen.size >= cap) seen.delete(seen.keys().next().value);
+      seen.set(client, (c = { n: 0, end: now + window }));
+    }
     return ++c.n > max ? Math.ceil((c.end - now) / 1000) : 0;
   };
 }
@@ -284,7 +325,7 @@ function allowed(cors, origin) {
 /** The state a page kept for each component, in order, sent with a live update; anything else counts as none. */
 function keptState(header) {
   try {
-    const v = JSON.parse(header);
+    const v = safeJson(header);
     return Array.isArray(v) ? v : [];
   } catch {
     return [];
@@ -309,7 +350,8 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
   };
   async function answer(req, res, box) {
     const nonce = randomBytes(16).toString('base64');
-    const headers = securityHeaders(nonce, { csp: config.csp, tls: !!req.socket.encrypted });
+    const tls = !!(req.socket.encrypted || (config.trustProxy && String(req.headers['x-forwarded-proto'] ?? '').split(',').at(-1).trim().toLowerCase() === 'https'));
+    const headers = securityHeaders(nonce, { csp: config.csp, tls });
     const cookies = parseCookies(req.headers.cookie);
     const setCookies = [];
     let token = cookies.goal_csrf;
@@ -318,7 +360,8 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
     let api = false; // a route in a group /path api: no cookies, no CSRF check, errors as JSON
     const send = (status, type, body, extra, open) => {
       const set = fresh && !api ? [serializeCookie('goal_csrf', token), ...setCookies] : setCookies;
-      res.writeHead(status, { ...headers, ...(type ? { 'content-type': type } : {}), ...(set.length ? { 'set-cookie': set } : {}), ...extra });
+      const norm = extra && safeFrom(Object.entries(extra).map(([k, v]) => [k.toLowerCase(), v]));
+      res.writeHead(status, { ...headers, ...(type ? { 'content-type': type } : {}), ...(set.length ? { 'set-cookie': set } : {}), ...norm });
       if (!open) res.end(req.method === 'HEAD' ? undefined : body);
     };
     const fail = (status, title) => (api ? send(status, JSON_TYPE, JSON.stringify({ error: title })) : send(status, HTML, errorPage(title)));
@@ -354,6 +397,8 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
     };
 
     try {
+      if (typeof req.url !== 'string' || !req.url.startsWith('/') || req.url.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(req.url))
+        return fail(400, 'Bad request');
       const url = new URL(req.url, 'http://localhost');
       if (SAFE.has(req.method)) {
         const f = staticFile(staticDirs, url.pathname);
@@ -367,7 +412,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
       let tenant;
       let host = '';
       if (config.tenant) {
-        host = String((config.trustProxy && req.headers['x-forwarded-host']?.split(',').at(-1).trim()) || req.headers.host || '');
+        host = safeHost((config.trustProxy && req.headers['x-forwarded-host']?.split(',').at(-1).trim()) || req.headers.host);
         let prefix;
         if (config.tenantPrefix) {
           const m = /^\/([^/]+)(\/.*)?$/.exec(path);
@@ -399,7 +444,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
           return send(204, null, null, {
             allow: [...m.allow, 'OPTIONS'].join(', '),
             ...(origin && { 'access-control-allow-methods': m.allow.join(', '), 'access-control-max-age': '600' }),
-            ...(origin && /^[\w-]+(\s*,\s*[\w-]+)*$/.test(asked ?? '') && { 'access-control-allow-headers': asked }),
+            ...(origin && asked && asked.length <= 1024 && /^[\w-]+(\s*,\s*[\w-]+)*$/.test(asked) && { 'access-control-allow-headers': asked }),
           });
         }
       }
@@ -411,9 +456,9 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
       let raw;
       if (!SAFE.has(req.method)) {
         raw = await readBody(req, limit);
-        const type = (req.headers['content-type'] ?? '').split(';')[0].trim();
+        const type = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
         if (raw.length) {
-          if (type === 'application/x-www-form-urlencoded') form = Object.fromEntries(new URLSearchParams(raw.toString()));
+          if (type === 'application/x-www-form-urlencoded') form = safeFrom(new URLSearchParams(raw.toString()));
           else if (type === 'multipart/form-data') {
             // A form with files: its fields go in form, and each file input's files in files, by name.
             // A file input left empty arrives as an empty field.
@@ -424,19 +469,23 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
               return fail(400, 'Bad request');
             }
             for (const [name, v] of parts) {
+              if (UNSAFE_KEYS.has(name)) continue;
               if (typeof v === 'string') form[name] = v;
-              else (files[name] ??= []).push({ name: v.name, type: v.type, size: v.size, data: Buffer.from(await v.arrayBuffer()) });
+              else {
+                if (!Object.hasOwn(files, name)) files[name] = [];
+                files[name].push({ name: v.name, type: v.type, size: v.size, data: Buffer.from(await v.arrayBuffer()) });
+              }
             }
           } else if (type === 'application/json') {
             try {
-              data = JSON.parse(raw);
+              data = safeJson(raw);
             } catch {
               return fail(400, 'Bad request');
             }
           } else if (!api) return fail(415, 'Unsupported media type'); // an api route reads any body from request.body
         }
         if (!api) {
-          if (config.csrf !== false && !sameSite(req, cookies.goal_csrf, form._csrf ?? req.headers['x-csrf-token'])) return fail(403, 'Forbidden');
+          if (config.csrf !== false && !sameSite(req, cookies.goal_csrf, form._csrf ?? req.headers['x-csrf-token'], { tls, trustProxy: config.trustProxy })) return fail(403, 'Forbidden');
           const override = String(form._method ?? '').toUpperCase();
           if (method === 'POST' && OVERRIDES.has(override)) m = match(sorted, (method = override), segs);
           delete form._csrf;
@@ -457,7 +506,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
           return j < 0 ? null : kept.splice(j, 1)[0].s; // only that one: a component's children render before it
         };
       }
-      request = box.r = { method, path, url, tenant, base, params: m.params, query: Object.fromEntries(url.searchParams), headers: req.headers, cookies: api ? {} : cookies, form, files, json: data, body: raw, signal: gone.signal };
+      request = box.r = { method, path, url, tenant, base, params: m.params, query: safeFrom(url.searchParams), headers: req.headers, cookies: api ? {} : cookies, form, files, json: data, body: raw, signal: gone.signal };
       const cookie = (name, value, opts) => {
         if (api) throw new Error('an api route answers without cookies: send a token in a header, like Authorization, instead');
         setCookies.push(serializeCookie(name, value, opts));

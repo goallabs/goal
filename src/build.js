@@ -264,6 +264,8 @@ export async function serve(app, { out = join(app, 'dist'), port = 5648, dev = f
     const { default: routes, styles } = await import(`${routesFile}?v=${version()}`);
     return createApp(routes, { dev, config, log, styles, staticDirs: [join(out, 'client'), join(out, 'public')] })(req, res);
   });
+  server.headersTimeout = 15_000;
+  server.maxRequestsPerSocket = 1000;
   return new Promise((ok) => server.listen(port, () => ok(server)));
 }
 

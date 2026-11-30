@@ -10,7 +10,7 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 
 /** Escapes a value for HTML text or a quoted attribute. */
 export const _$e = (v) => {
-  const s = String(v);
+  const s = typeof v === 'string' ? v : String(v);
   return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, (c) => ESC[c]) : s;
 };
 
@@ -36,6 +36,7 @@ export const _$m = (s) => new Html(s);
 /** Renders any `{value}` child: markup as HTML, lists joined, null/booleans as nothing, the rest escaped. */
 export const _$h = (v) =>
   typeof v === 'number' ? '' + v
+  : typeof v === 'string' ? (/[&<>"']/.test(v) ? v.replace(/[&<>"']/g, (c) => ESC[c]) : v)
   : v instanceof Html ? v.s
   : Array.isArray(v) ? v.map(_$h).join('')
   : v == null || typeof v === 'boolean' ? ''
@@ -47,13 +48,13 @@ export const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'poster
 /** The URL itself when it is relative or http(s)/mailto/tel; a harmless placeholder for javascript:, data: and the rest. */
 export const _$u = (v) => {
   if (v == null || typeof v === 'boolean') return v;
-  const m = /^([a-z][a-z0-9+.-]*):/i.exec(String(v).replace(/[\u0000- ]/g, ''));
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(String(v).replace(/[\u0000- \u007f]/g, ''));
   return !m || /^(https?|mailto|tel)$/i.test(m[1]) ? v : 'about:invalid#blocked';
 };
 
 /** Renders an attribute: false/null leave it out, true writes it bare; URLs are checked. */
 export const _$a = (name, v) => {
-  if (URL_ATTRS.has(name)) v = _$u(v);
+  if (URL_ATTRS.has(name.toLowerCase())) v = _$u(v);
   return v == null || v === false ? '' : v === true ? ' ' + name : ` ${name}="${_$e(v)}"`;
 };
 
@@ -70,9 +71,10 @@ export const _$call = async (fn, r, x, types) => {
 export function _$ok(v, x) {
   switch (x.k) {
     case 'string':
-    case 'number':
     case 'boolean':
       return typeof v === x.k;
+    case 'number':
+      return typeof v === 'number' && Number.isFinite(v);
     case 'null':
       return v === null;
     case 'undefined':
@@ -83,7 +85,15 @@ export function _$ok(v, x) {
     case 'array':
       return Array.isArray(v) && v.every((y) => _$ok(y, x.of));
     case 'object':
-      return !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(x.fields).every(([n, f]) => (v[n] == null ? f.optional || _$ok(v[n], f.type) : _$ok(v[n], f.type)));
+      return (
+        !!v &&
+        typeof v === 'object' &&
+        !Array.isArray(v) &&
+        Object.entries(x.fields).every(([n, f]) => {
+          const p = Object.hasOwn(v, n) ? v[n] : undefined;
+          return p == null ? f.optional || _$ok(p, f.type) : _$ok(p, f.type);
+        })
+      );
     case 'union':
       return x.of.some((y) => _$ok(v, y));
     default:
@@ -91,8 +101,11 @@ export function _$ok(v, x) {
   }
 }
 
+/** Serializes component metadata for a fragment comment root without `<`, `>`, or `-`. */
+export const _$ec = (v) => JSON.stringify(v).replace(/[<>\-]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`);
+
 /** A component's HTML as a list row: its element carries the row's key, as a row element does (m-k). */
-export const _$mk = (html, key) => html.replace(/^<[\w-]+/, (tag) => `${tag} m-k="${_$e(String(key))}"`);
+export const _$mk = (html, key, row) => html.replace(/^<[\w-]+/, (tag) => `${tag} m-k="${_$e(String(key))}"${row == null ? '' : ` m-r="${row}"`}`);
 
 /** The server's rendering of a keyed list (see keyed.js): each row through its template. */
 export const _$hl = (rows, tpl) => rows.map(tpl).join('');
@@ -101,9 +114,18 @@ export const _$hl = (rows, tpl) => rows.map(tpl).join('');
  * A `{...}` hole's new markup, put into the nodes after its start marker `c` (see into).
  */
 export function _$hm(d, c, html) {
-  let end = c.nextSibling;
-  while (end.nodeType !== 8 || end.data !== '/') end = end.nextSibling;
-  into(d, c.parentNode, c.nextSibling, end, html);
+  let end = c.$e;
+  if (!end) {
+    end = c.nextSibling;
+    while (end.nodeType !== 8 || end.data !== '/') end = end.nextSibling;
+    c.$e = end;
+  }
+  const x = c.nextSibling;
+  if (html && !/[<&]/.test(html) && x.nodeType === 3 && x.nextSibling === end) {
+    x.data = html;
+    return;
+  }
+  into(d, c.parentNode, x, end, html);
 }
 
 /**
@@ -113,6 +135,7 @@ export function _$hm(d, c, html) {
  * are added or removed.
  */
 export function into(d, parent, at, end, html) {
+  if (typeof html === 'string' && html.includes('<!--$g ')) d.$gf = 1;
   const t = d.createElement('template');
   t.innerHTML = html;
   kids(parent, at, end, t.content);
@@ -142,6 +165,8 @@ function kids(parent, at, end, to) {
 function same(a, b) {
   if (a.nodeType !== 1) {
     if (a.data !== b.data) a.data = b.data;
+    a.$e = a.$r = undefined;
+    if (a.nodeType === 8 && a.data.startsWith('$g ')) a.$s = a.$p = a.$x = a.$m = a.$i = a.$g = undefined;
     return;
   }
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) attr(a, name, null);
@@ -149,7 +174,7 @@ function same(a, b) {
   kids(a, a.firstChild, null, b);
   // A component rendered again in the browser, with its state now (see _$B.k): its attributes say
   // all, so the loader reads it afresh on its next event.
-  if (a.hasAttribute('m-c')) a.$s = a.$p = a.$x = a.$m = undefined;
+  if (a.hasAttribute('m-c')) a.$s = a.$p = a.$x = a.$m = a.$e = a.$i = undefined;
 }
 
 /** An attribute that changed. As when the page is rendered, a form control's value and checked follow it. */
@@ -167,7 +192,7 @@ function attr(a, name, v) {
  * the state as it is now, and the page updates.
  */
 export const _$w = (r, i, c = []) => (...a) => {
-  const e = new CustomEvent('goal:w', { bubbles: true, detail: [i, a, c] });
-  r.dispatchEvent(e);
+  const e = new CustomEvent('goal:w', { bubbles: true, detail: [i, a, c, r] });
+  (r.nodeType === 8 ? r.ownerDocument : r).dispatchEvent(e);
   return e.o;
 };

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { createServer } from 'vite';
@@ -55,7 +55,9 @@ describe('the Vite plugin', () => {
     expect(panel).not.toContain('<div'); // compiled, not the source
     const render = await (await fetch(url + '/ui/Counter.goal.render.js?v=1')).text();
     expect(render).toContain('export function Counter(_$p = {}, _$c = _$ctx())');
-    for (const source of ['/ui/Panel.goal', '/ui/store.goal?raw', '/app.goal?import']) expect((await fetch(url + source)).status).toBe(404); // the sources stay on the server
+    for (const source of ['/ui/Panel.goal', '/ui/Panel.GOAL', '/ui/store.goal?raw', '/app.goal?import', '/app.goal%3fraw', '/.env', '/.env.local', '/%5c.env', '/.git/config', '/%00style.css'])
+      expect((await fetch(url + source)).status).toBe(404); // the sources and .env stay on the server
+    expect((await fetch(url + '/%E0%A4%A')).status).toBe(400);
     expect(await (await fetch(url + '/style.css')).text()).toBe('p {}'); // Vite serves the public folder
     expect(await (await fetch(url + '/typed')).text()).toContain('<b>1</b>'); // #strict files checked against each other
     expect(await (await fetch(url + '/env')).json()).toBe('from .env'); // the app's .env, as goal dev reads it
@@ -115,6 +117,9 @@ describe('the Vite plugin', () => {
     expect(res.headers.get('content-type')).toBe('text/css; charset=utf-8');
     expect(await res.text()).toBe('p {}/* {} map style.css */');
     expect((await fetch(url + '/missing.css')).status).toBe(404);
+    writeFileSync(join(dir, 'secret.css'), 'secret{}');
+    symlinkSync(join(dir, 'secret.css'), join(dir, 'public/escape.css'));
+    expect((await fetch(url + '/escape.css')).status).not.toBe(200);
     const outside = await new Promise((ok) => request(url + '/../app.goal.css', (r) => ok(r.statusCode)).end()); // not out of public/
     expect(outside).not.toBe(200);
     const events = await fetch(url + '/_goal/hmr');

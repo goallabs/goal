@@ -259,7 +259,10 @@ describe('serve', () => {
       'goal.config.js': 'export default { csrf: false };',
     });
     await build(dir);
-    const url = listen(await serve(dir, { port: 0 }));
+    const server = await serve(dir, { port: 0 });
+    expect(server.headersTimeout).toBe(15_000);
+    expect(server.maxRequestsPerSocket).toBe(1000);
+    const url = listen(server);
     const html = await (await fetch(url)).text();
     expect(html).toContain('m-c="/c/C.C.js"');
     expect(html).toContain('(document,["click"]);})();</script>');
@@ -410,7 +413,10 @@ describe('goal check', () => {
     rmSync(join(dir, 'C.goal'));
     expect(check(dir)).toEqual([]);
     await build(dir);
-    const url = listen(await serve(dir, { port: 0 }));
+    const server = await serve(dir, { port: 0 });
+    expect(server.headersTimeout).toBe(15_000);
+    expect(server.maxRequestsPerSocket).toBe(1000);
+    const url = listen(server);
     expect(await (await fetch(url)).text()).toContain('<p>hi</p>');
   });
 
@@ -451,7 +457,7 @@ describe('cli', () => {
 
   it('prints build errors', async () => {
     const log = [];
-    const dir = app({ 'A.goal': 'function A() { return <>x</>; }' });
+    const dir = app({ 'A.goal': 'function A() { return 1; }' });
     expect(await main(['build', dir], (m) => log.push(m))).toBe(1);
     expect(log[0]).toContain('A.goal:1:16: a component ends with');
   });

@@ -1,0 +1,40 @@
+import { ROWS, COLS, createGrid, countAlive } from './lib/life.js';
+
+let nextId = 3;
+const MAX_SNAPSHOTS = 16;
+
+const snapshots = [
+  { id: 1, name: 'Gosper Gun (seed)', gen: 0, alive: countAlive(createGrid('gun')), cells: createGrid('gun') },
+  { id: 2, name: 'Symmetric Pulsar', gen: 0, alive: countAlive(createGrid('pulsar')), cells: createGrid('pulsar') },
+];
+
+export function initialSnapshots() {
+  return snapshots.map((s) => ({ ...s, cells: s.cells.slice() }));
+}
+
+export server function saveSnapshot(name, cells, gen) {
+  const clean = String(name ?? '').trim().slice(0, 48);
+  if (!clean) return { ok: false, error: 'Give this pattern a short name.' };
+  if (!Array.isArray(cells) || cells.length !== ROWS * COLS) return { ok: false, error: 'Invalid grid size.' };
+  const safeCells = cells.map((v) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
+  });
+  const item = {
+    id: nextId++,
+    name: clean,
+    gen: Math.max(0, Math.min(1_000_000, Number.isFinite(Number(gen)) ? Math.floor(Number(gen)) : 0)),
+    alive: countAlive(safeCells),
+    cells: safeCells,
+  };
+  snapshots.unshift(item);
+  if (snapshots.length > MAX_SNAPSHOTS) snapshots.length = MAX_SNAPSHOTS;
+  return { ok: true, snapshots: initialSnapshots() };
+}
+
+export server function deleteSnapshot(id) {
+  const target = Number(id);
+  const idx = snapshots.findIndex((s) => s.id === target);
+  if (idx >= 0) snapshots.splice(idx, 1);
+  return initialSnapshots();
+}

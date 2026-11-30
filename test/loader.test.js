@@ -718,4 +718,291 @@ describe('callbacks that change state', () => {
     await vi.waitFor(() => expect($('p').textContent).toBe('2x'));
     vi.unstubAllGlobals();
   });
+
+  it('refreshes cached m-i on a child component re-rendered in place', async () => {
+    const { $, fire } = await mount(
+      `export function Child({ label }) {
+        var v = label;
+        return <p><input value={v} oninput={(e) => (v = e.target.value)} /><span>{v}</span></p>;
+      }
+      export function Parent() {
+        var step = 0;
+        return <div><button onclick={() => step++}>{step}</button><Child label={'s' + step} /></div>;
+      }`,
+      'Parent',
+    );
+    fire('button', 'click');
+    await vi.waitFor(() => expect($('button').textContent).toBe('1'));
+    $('input').value = 'edited';
+    fire('input', 'input');
+    await vi.waitFor(() => expect($('span').textContent).toBe('edited'));
+    fire('button', 'click');
+    await vi.waitFor(() => expect($('button').textContent).toBe('2'));
+    $('input').value = 'again';
+    fire('input', 'input');
+    await vi.waitFor(() => expect($('span').textContent).toBe('again'));
+  });
+});
+
+describe('multi-element roots, row component children, and components inside row holes', () => {
+  it('supports fragment roots with state, attributes, holes, callbacks, onmount, and safe comment escaping', async () => {
+    const log = (globalThis.log = []);
+    globalThis.fragCB = [];
+    const { d, $, fire, html } = await mount(
+      `export function Pair({ label }) {
+        var n = 0;
+        var text = label;
+        var open = true;
+        function bump() { n = n + 10; }
+        return (
+          <>
+            plain text
+            <dt class={n > 0 ? 'hot' : 'cold'} onclick={() => { n++; setTimeout(() => bump(), 0); }} onmount={() => { globalThis.fragCB.push(() => (n += 2)); log.push('dt-on'); return () => log.push('dt-off'); }}>{text}</dt>
+            <dd><i class={n > 1 ? 'x' : 'y'}>{n}:{label}</i></dd>
+            {if (open) <button id="hide" onclick={() => { open = false; text = 'closed'; }}>x</button>}
+          </>
+        );
+      }`,
+      'Pair',
+      { label: '--><script>' },
+    );
+    expect(html).not.toContain('><script>');
+    expect(html).toContain('<!--$g ');
+    await vi.waitFor(() => expect(log).toEqual(['dt-on']));
+    expect($('dt').className).toBe('cold');
+    expect($('dd').textContent).toBe('0:--><script>');
+
+    fire('dt', 'pointerover');
+    fire('dt', 'click');
+    await vi.waitFor(() => expect($('dd').textContent).toBe('11:--><script>'));
+    expect($('dt').className).toBe('hot');
+
+    globalThis.fragCB[0]();
+    await vi.waitFor(() => expect($('dd').textContent).toBe('13:--><script>'));
+
+    fire('#hide', 'click');
+    await vi.waitFor(() => expect($('#hide')).toBe(null));
+    expect($('dt').textContent).toBe('closed');
+    expect(d.querySelectorAll('dt, dd').length).toBe(2);
+  });
+
+  it('handles nested/sibling fragments, stateless fragments, pointer outside roots, and nested holes in fragments', async () => {
+    const { d, $, fire } = await mount(
+      `export function InnerStateless() {
+        return <><i id="stateless" onclick={() => {}}>ok</i></>;
+      }
+      export function InnerFrag({ children }) {
+        return <><div class="ifc" onclick={() => {}}>{children}</div></>;
+      }
+      export function OuterFrag({ onhit }) {
+        var n = 0;
+        var open = true;
+        return (
+          <>
+            <button id="ob" onclick={() => { n++; onhit(); }}>{n}</button>
+            <InnerStateless />
+            <InnerFrag><button id="own-btn" onclick={() => n++}>o</button></InnerFrag>
+            {if (open) <span id="nested-child"><InnerStateless /></span>}
+          </>
+        );
+      }
+      export function Unclicked() {
+        var count = 7;
+        return <><q onclick={() => count++}>{count}</q></>;
+      }
+      export function FragHost() {
+        var hits = 0;
+        return (
+          <>
+            <InnerStateless />
+            <OuterFrag onhit={() => hits++} />
+            <b id="fh">{hits}</b>
+          </>
+        );
+      }
+      export function Page() {
+        var hits = 0;
+        var show = true;
+        var rows = [{ id: 1 }];
+        return (
+          <main>
+            <div id="sib-frag">
+              {if (show) <><OuterFrag onhit={() => hits++} /><Unclicked /></>}
+              <InnerStateless />
+              <FragHost />
+            </div>
+            <button id="re" onclick={() => hits++}>{hits}</button>
+            <button id="addrow" onclick={() => (rows = [...rows, { id: 2 }])}>add</button>
+            <ul>{rows.map((x) => <li key={x.id}><InnerStateless /><ChildWithKids><b>{x.id}</b></ChildWithKids><span class="lbl">{x.id}</span></li>)}</ul>
+          </main>
+        );
+      }
+      export function ChildWithKids({ children }) { return <u>{children}</u>; }`,
+      'Page',
+    );
+    const out = d.createElement('span');
+    d.body.append(out);
+    fire(out, 'pointerover'); // outside all components when d.$gf === 1
+    fire(out, 'click');
+    fire('#own-btn', 'click'); // skips inner fragment comment to reach OuterFrag owner
+    await vi.waitFor(() => expect($('#ob').textContent).toBe('1'));
+    fire('#ob', 'click'); // OuterFrag updates (has nested InnerStateless comment inside it)
+    await vi.waitFor(() => expect($('#ob').textContent).toBe('2'));
+    await vi.waitFor(() => expect($('#re').textContent).toBe('1'));
+    fire(d.querySelectorAll('#ob')[1], 'click'); // FragHost's OuterFrag walks byId() past earlier $g comments
+    await vi.waitFor(() => expect($('#fh').textContent).toBe('1'));
+    fire('#re', 'click'); // sibling after <!--/$g--> inside #sib-frag, plus Page re-renders OuterFrag & InnerStateless (stateless)
+    await vi.waitFor(() => expect($('#re').textContent).toBe('2'));
+    fire('#addrow', 'click'); // keyed make() parses new row containing <!--$g --> fragment
+    await vi.waitFor(() => expect(d.querySelectorAll('li').length).toBe(2));
+  });
+
+  it('supports static fragment roots, component roots, and nested fragment state preservation', async () => {
+    const { d, $, fire, html } = await mount(
+      `export function StaticPair({ a, b }) {
+        return <><dt>{a}</dt><dd>{b}</dd></>;
+      }
+      export function Wrapper({ start }) {
+        var step = start;
+        return <Inner n={step} oninc={() => step++} />;
+      }
+      export function Inner({ n, oninc }) {
+        var local = 0;
+        return <p id="inner"><button id="inc" onclick={() => local++}>{local}</button><button id="up" onclick={() => oninc()}>{n}</button></p>;
+      }
+      export function Page() {
+        var show = true;
+        var p = 1;
+        return (
+          <main>
+            <StaticPair a="k" b="v" />
+            <Wrapper start={1} />
+            <button id="tgl" onclick={() => (show = !show)}>t</button>
+            <button id="p" onclick={() => p++}>{p}</button>
+            {if (show) <Frag id="f" step={p} />}
+          </main>
+        );
+      }
+      export function Frag({ id, step }) {
+        var v = 0;
+        return <><span id={id} onclick={() => (v += step)}>{v}</span><b>{step}</b></>;
+      }`,
+      'Page',
+    );
+    expect(html).toContain('<dt>k</dt><dd>v</dd>'); // non-interactive fragment adds no comments
+    fire('#inc', 'click');
+    fire('#up', 'click');
+    await vi.waitFor(() => expect($('#inner').textContent).toBe('12'));
+    fire('#f', 'click');
+    await vi.waitFor(() => expect($('#f').textContent).toBe('1'));
+    fire('#p', 'click'); // Page re-renders Frag in its hole keeping Frag's state
+    await vi.waitFor(() => expect($('b').textContent).toBe('2'));
+    expect($('#f').textContent).toBe('1');
+    fire('#tgl', 'click');
+    await vi.waitFor(() => expect($('#f')).toBe(null));
+    expect(d.querySelectorAll('dt, dd').length).toBe(2);
+  });
+
+  it('supports components with children inside keyed rows (including root row components)', async () => {
+    const { d, $, fire } = await mount(
+      `export function Card({ title, onpick, children }) {
+        var clicks = 0;
+        return <div class="card"><span class="t" onclick={() => { clicks++; onpick(); }}>{title}:{clicks}</span>{children}</div>;
+      }
+      export function Badge({ n, children }) {
+        var extra = 0;
+        return <em onclick={() => extra++}>{n}+{extra}{children}</em>;
+      }
+      export function Page() {
+        var items = [{ id: 1, name: 'A', n: 10 }, { id: 2, name: 'B', n: 20 }];
+        var picked = 0;
+        return (
+          <section>
+            <button id="rev" onclick={() => (items = [...items].reverse())}>r</button>
+            <button id="bump" onclick={() => (items = items.map((x) => (x.id === 1 ? { ...x, n: 99 } : x)))}>b</button>
+            <div id="list">
+              {items.map((x) => (
+                <Card key={x.id} title={x.name} onpick={() => (picked = x.id)}>
+                  <b class="lbl">{x.n}</b>
+                  <button class="go" onclick={() => (picked = x.id * 100)}>go</button>
+                  <Badge n={x.n}><b>b{x.n}</b></Badge>
+                </Card>
+              ))}
+            </div>
+            <p id="out">{picked}</p>
+          </section>
+        );
+      }`,
+      'Page',
+    );
+    const cards = () => [...d.querySelectorAll('.card')];
+    fire(cards()[1].querySelector('em'), 'click');
+    fire(cards()[0].querySelector('.t'), 'click');
+    await vi.waitFor(() => expect($('#out').textContent).toBe('1'));
+    await vi.waitFor(() => expect(cards()[1].querySelector('em').textContent).toBe('20+1b20'));
+    fire(cards()[1].querySelector('.go'), 'click');
+    await vi.waitFor(() => expect($('#out').textContent).toBe('200'));
+    fire('#rev', 'click');
+    await vi.waitFor(() => expect(cards()[0].querySelector('.t').textContent).toBe('B:0'));
+    expect(cards()[0].querySelector('em').textContent).toBe('20+1b20');
+    expect(cards()[1].querySelector('.t').textContent).toBe('A:1');
+    fire(cards()[0].querySelector('.go'), 'click');
+    await vi.waitFor(() => expect($('#out').textContent).toBe('200'));
+    fire('#bump', 'click');
+    await vi.waitFor(() => expect(cards()[1].querySelector('.lbl').textContent).toBe('99'));
+    expect(cards()[1].querySelector('em').textContent).toBe('99+0b99');
+  });
+
+  it('supports components inside {...} holes in keyed rows and top-level nested keyed lists', async () => {
+    const { d, $, fire } = await mount(
+      `export function Editor({ item, onsave }) {
+        var draft = item.name;
+        return <span class="ed"><input value={draft} oninput={(e) => (draft = e.target.value)} /><button class="sv" onclick={() => onsave(draft)}>ok</button></span>;
+      }
+      export function RowView({ name }) {
+        return <span class="vw">{name}</span>;
+      }
+      export function Counter({ id }) {
+        var count = 0;
+        return <b id={id} onclick={() => count++}>{count}</b>;
+      }
+      export function Page() {
+        var rows = [{ id: 1, name: 'One', edit: true }, { id: 2, name: 'Two', edit: false }];
+        var groups = [{ id: 'g1', items: [1, 2] }];
+        var saved = '';
+        return (
+          <main>
+            <button id="rev" onclick={() => (rows = [...rows].reverse())}>r</button>
+            <button id="tgl" onclick={() => (rows = rows.map((r) => (r.id === 2 ? { ...r, edit: !r.edit } : r)))}>t</button>
+            <ul id="rows">
+              {rows.map((x) => (
+                <li key={x.id}>
+                  {x.edit ? <Editor item={x} onsave={(v) => (saved = x.id + ':' + v)} /> : <RowView name={x.name} />}
+                </li>
+              ))}
+            </ul>
+            <div id="nested">
+              {groups.map((g) => (
+                <section key={g.id}>{g.items.map((i) => <div key={i}><Counter id={g.id + i} /></div>)}</section>
+              ))}
+            </div>
+            <p id="saved">{saved}</p>
+          </main>
+        );
+      }`,
+      'Page',
+    );
+    const inp = $('.ed input');
+    inp.value = 'Edited';
+    fire(inp, 'input');
+    await vi.waitFor(() => expect($('.ed input').value).toBe('Edited'));
+    fire('#rev', 'click');
+    await vi.waitFor(() => expect($('#rows li:last-child .ed input')?.value).toBe('Edited'));
+    fire('#rows li:last-child .sv', 'click');
+    await vi.waitFor(() => expect($('#saved').textContent).toBe('1:Edited'));
+    fire('#tgl', 'click');
+    await vi.waitFor(() => expect(d.querySelectorAll('.ed').length).toBe(2));
+    fire('#g12', 'click');
+    await vi.waitFor(() => expect($('#g12').textContent).toBe('1'));
+  });
 });

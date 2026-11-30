@@ -252,9 +252,11 @@ describe('types at runtime', () => {
   it('check a JSON value against a type', () => {
     const note = { k: 'object', fields: { id: { type: { k: 'number' }, optional: false }, tag: { type: { k: 'string' }, optional: true } } };
     expect(_$ok({ id: 1 }, note)).toBe(true);
+    expect(_$ok({ id: Infinity }, note)).toBe(false);
     expect(_$ok({ id: 1, tag: null }, note)).toBe(true);
     expect(_$ok({ id: 1, tag: 2 }, note)).toBe(false);
     expect(_$ok({ tag: 'x' }, note)).toBe(false);
+    expect(_$ok({}, { k: 'object', fields: { toString: { type: { k: 'string' }, optional: true } } })).toBe(true);
     expect(_$ok([], note)).toBe(false);
     expect(_$ok(null, note)).toBe(false);
     expect(_$ok([1, 2], { k: 'array', of: { k: 'number' } })).toBe(true);

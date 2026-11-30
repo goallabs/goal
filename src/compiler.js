@@ -46,7 +46,7 @@ const UNSEEN = new Set(['head', 'title', 'meta', 'link', 'base']); // never show
 // by file): render.js for rendering components, call.js for server function calls, load.js for
 // call(), and keyed.js for keyed lists, which only browser code imports; request.js, the request a
 // server function runs for, only server code does.
-const HELPERS = { rt: ['_$m', '_$h', '_$a', '_$e', '_$u', '_$call', '_$hl', '_$mk', '_$w'], render: ['_$pa', '_$ctx', '_$B', '_$f'], call: ['_$sf'], load: ['_$lc', '_$lw', '_$ll', '_$lb'], keyed: ['_$L', '_$lf'], request: ['_$req'] };
+const HELPERS = { rt: ['_$m', '_$h', '_$a', '_$e', '_$ec', '_$u', '_$call', '_$hl', '_$mk', '_$w'], render: ['_$pa', '_$po', '_$ctx', '_$B', '_$f'], call: ['_$sf'], load: ['_$lc', '_$lw', '_$ll', '_$lb'], keyed: ['_$L', '_$lf'], request: ['_$req'] };
 const ROUTE_HELPERS = ['redirect', 'json', 'notFound', 'cookie', 'reply', 'stream', 'events'];
 const FORM_METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
@@ -542,8 +542,12 @@ function component(fn, program, mode, o) {
   if (mode === 'client') callbacks(fn, cx);
   const body = fn.get('body');
   const ret = body.get('body').at(-1);
-  const rootParts = element(ret.get('argument'), cx, true, true);
-  ret.get('argument').replaceWith(t.nullLiteral());
+  const retArg = ret.get('argument');
+  const isCompRoot = retArg.isJSXElement() && /^[A-Z]/.test(retArg.node.openingElement.name.name);
+  const isFrag = retArg.isJSXFragment();
+  const rootParts = isFrag ? [] : element(retArg, cx, true, !isCompRoot);
+  if (isFrag) children(retArg, cx, true, rootParts);
+  retArg.replaceWith(t.nullLiteral());
   body.traverse(jsxVisitor(cx)); // other markup in the body: helpers, saved fragments
 
   cx.offset.value = cx.hs.length;
@@ -556,7 +560,12 @@ function component(fn, program, mode, o) {
 
   if (mode === 'server') {
     const pId = t.identifier('_$p');
-    const parts = rootParts.flatMap((x) => (x === ROOT ? (interactive ? rootAttrs(cx, o.chunk(name), state, param, pId, keys) : []) : [x]));
+    const parts =
+      isFrag || isCompRoot
+        ? interactive
+          ? ['<!--$g ', rootComment(cx, o.chunk(name), state, param, pId, keys), '-->', ...rootParts, '<!--/$g-->']
+          : rootParts
+        : rootParts.flatMap((x) => (x === ROOT ? (interactive ? rootAttrs(cx, o.chunk(name), state, param, pId, keys) : []) : [x]));
     ret.get('argument').replaceWith(template(parts));
     const pre = [];
     if (param) pre.push(t.variableDeclaration('let', [t.variableDeclarator(patternOf(param), pId)]));
@@ -619,6 +628,12 @@ function rootAttrs(cx, url, state, param, pId, keys) {
   return parts;
 }
 
+function rootComment(cx, url, state, param, pId, keys) {
+  const stateObj = state.length ? t.objectExpression(state.map(shorthand)) : t.nullLiteral();
+  const propsObj = param ? t.callExpression(t.identifier('_$po'), [pId, keys]) : t.nullLiteral();
+  return t.callExpression(t.identifier('_$ec'), [t.arrayExpression([cx.iId, t.stringLiteral(url), stateObj, propsObj])]);
+}
+
 // The rules, and which bindings depend on state.
 function analyze(fn) {
   const node = fn.node;
@@ -626,8 +641,9 @@ function analyze(fn) {
   if (node.params.length > 1) fail('a component takes one parameter, its props', node.params[1]);
   const stmts = fn.get('body.body');
   const last = stmts.at(-1);
-  if (!last || !last.isReturnStatement() || !last.get('argument').isJSXElement())
-    fail('a component ends with `return <element>` (one element, not a fragment)', last ? last.node : node);
+  const arg = last?.isReturnStatement() ? last.get('argument') : null;
+  if (!arg || !(arg.isJSXElement() || arg.isJSXFragment()))
+    fail('a component ends with `return <element>` or `return <>...</>`', last ? last.node : node);
   fn.get('body').traverse({
     ReturnStatement(p) {
       if (p.node !== last.node && p.getFunctionParent() === fn) fail('a component has one return, at the end', p.node);
@@ -726,18 +742,13 @@ function element(p, cx, top, root, row) {
   if (/^[A-Z]/.test(tag)) {
     if (cx.kind === 'route') return componentCall(p, cx, tag, false);
     if (cx.kind === 'component' && !root && !row && !cx.inRow) return componentCall(p, cx, tag, top);
+    if (cx.kind === 'component' && cx.inRow) return componentCall(p, cx, tag, false);
     if (cx.kind === 'component' && row && !cx.inRow) return rowComponent(p, cx, tag, row, rowRoot);
-    fail(
-      cx.kind !== 'component'
-        ? `<${tag}> goes in a route or in a component`
-        : root
-          ? `a component's root is an element: put <${tag}> inside one`
-          : `<${tag}> can't go inside {...} in a keyed list's row yet: put it straight in the row's markup`,
-      p.node,
-    );
+    fail(`<${tag}> goes in a route or in a component`, p.node);
   }
-  if (tag === 'script') fail("<script> isn't allowed: goal.js writes the page's scripts. Put the code in a component", p.node);
-  if (tag === 'style') fail('put CSS in a file under public/ and link it: <link rel="stylesheet" href="/style.css" />', p.node);
+  const lowTag = tag.toLowerCase();
+  if (lowTag === 'script') fail("<script> isn't allowed: goal.js writes the page's scripts. Put the code in a component", p.node);
+  if (lowTag === 'style') fail('put CSS in a file under public/ and link it: <link rel="stylesheet" href="/style.css" />', p.node);
 
   const parts = ['<' + tag + (SCOPE && !UNSEEN.has(tag) ? ' ' + SCOPE : '')];
   let rowKey; // a row of a keyed list patched as a whole: components in it keep their state by its key
@@ -777,6 +788,9 @@ function element(p, cx, top, root, row) {
       if (row) {
         ons.push([`${ev}:r${row.hs.length}`]); // the row's own handler, found from the row at run time
         row.hs.push(v.node.expression);
+      } else if (cx.inRow) {
+        ons.push([`${ev}:r${cx.inRow.hs.length}`, ...owner(cx)]);
+        cx.inRow.hs.push(v.node.expression);
       } else if (top) {
         ons.push([`${ev}:${cx.hs.length}`, ...owner(cx)]);
         cx.hs.push(v.node.expression);
@@ -788,8 +802,9 @@ function element(p, cx, top, root, row) {
     }
     if (name === 'className') fail('write class, as in HTML', a.node);
     if (name === 'htmlFor') fail('write for, as in HTML', a.node);
-    if (name === 'srcdoc') fail("srcdoc isn't allowed: it puts raw HTML in the page", a.node);
-    if (tag === 'form' && name === 'method') {
+    const lowName = name.toLowerCase();
+    if (lowName === 'srcdoc') fail("srcdoc isn't allowed: it puts raw HTML in the page", a.node);
+    if (lowTag === 'form' && lowName === 'method') {
       if (!v.isStringLiteral()) fail('write the form method as text: method="post"', a.node);
       method = v.node.value.toLowerCase();
       if (!FORM_METHODS.includes(method)) fail(`a form's method is one of ${FORM_METHODS.join(', ')}`, a.node);
@@ -797,17 +812,17 @@ function element(p, cx, top, root, row) {
     } else if (!v.node) parts.push(' ' + name);
     else if (v.isStringLiteral()) {
       const s = v.node.value;
-      if (URL_ATTRS.has(name) && _$u(s) !== s) fail(`${name} can't be a ${s.split(':')[0].trim()}: URL`, a.node);
+      if (URL_ATTRS.has(lowName) && _$u(s) !== s) fail(`${name} can't be a ${s.split(':')[0].trim()}: URL`, a.node);
       parts.push(` ${name}="${escAttr(s)}"`);
     } else if (v.isJSXExpressionContainer() && row) {
       const e = v.node.expression;
-      const val = URL_ATTRS.has(name) ? t.callExpression(t.identifier('_$u'), [e]) : e;
+      const val = URL_ATTRS.has(lowName) ? t.callExpression(t.identifier('_$u'), [e]) : e;
       parts.push(t.callExpression(t.identifier('_$a'), [t.stringLiteral(name), rowValue(row, val, [1, [...row.path], name], v.get('expression'), cx)]));
     } else if (v.isJSXExpressionContainer()) {
       const e = v.get('expression');
       if (top && uses(e, cx.scope, cx.reactive)) {
         id ??= cx.elems++;
-        cx.binds.push({ k: [1, id, name], e: URL_ATTRS.has(name) ? t.callExpression(t.identifier('_$u'), [e.node]) : e.node });
+        cx.binds.push({ k: [1, id, name], e: URL_ATTRS.has(lowName) ? t.callExpression(t.identifier('_$u'), [e.node]) : e.node });
       }
       parts.push(t.callExpression(t.identifier('_$a'), [t.stringLiteral(name), e.node]));
     } else fail('an attribute value is "text" or {expression}', a.node);
@@ -855,7 +870,6 @@ function rowValue(row, e, part, path, cx) {
  * (`root`), <Day key={d.date} ... />, carries its key on the component's element (_$mk).
  */
 function rowComponent(p, cx, tag, row, root) {
-  if (p.node.children.some((c) => !t.isJSXText(c) || cleanText(c.value) !== '')) fail(`<${tag}> in a keyed list's row takes props, not children, yet`, p.node);
   const props = [];
   const own = []; // the row values that are its props
   for (const a of p.get('openingElement.attributes')) {
@@ -863,7 +877,7 @@ function rowComponent(p, cx, tag, row, root) {
     if (!t.isJSXIdentifier(a.node.name)) fail('namespaced props are not supported', a.node);
     const name = a.node.name.name;
     const v = a.get('value');
-    const prop = (value) => props.push([name, value]);
+    const prop = (value, html) => props.push([name, value, html]);
     if (root && name === 'key') {
       if (!v.isJSXExpressionContainer()) fail('a key is an expression: key={x.id}', a.node);
       row.key = v.node.expression;
@@ -880,21 +894,54 @@ function rowComponent(p, cx, tag, row, root) {
     if (!v.node) value = t.booleanLiteral(true);
     else if (v.isStringLiteral()) value = v.node;
     else if (v.isJSXExpressionContainer()) {
-      inner(v.get('expression'), { ...cx, hs: null, inRow: true });
+      withCx(cx, { hs: null, inRow: row }, () => inner(v.get('expression'), cx));
       value = v.node.expression;
     } else fail('a prop value is "text" or {expression}', a.node);
     rowValue(row, value, [3], v.isJSXExpressionContainer() ? v.get('expression') : null, cx);
     own.push(row.vals.length - 1);
     prop(own.at(-1));
   }
+  const kids = p.get('children');
+  if (kids.some((c) => !c.isJSXText() || cleanText(c.node.value) !== '')) {
+    const hsBefore = row.hs.length;
+    const parts = [];
+    withCx(cx, { own: true, inRow: row }, () => children(p, cx, false, parts));
+    if (row.hs.length > hsBefore) row.domH = true;
+    const outerChild = kids.some((c) => refs(c, (b) => b.scope !== cx.program && !(b.kind === 'param' && b.scope === row.scope)));
+    row.parts.push([3]);
+    row.outer.push(outerChild);
+    const ci = row.vals.push(template(parts)) - 1;
+    own.push(ci);
+    props.push(['children', ci, true]);
+  }
   const call = (val) => {
     const ctx = cx.mode === 'client' ? ((cx.b = true), t.callExpression(t.memberExpression(t.identifier('_$B'), t.identifier('h')), [t.numericLiteral(row.k), t.arrayExpression([t.cloneNode(row.key, true)])])) : cx.cId;
-    const c = t.callExpression(t.identifier(tag), [t.objectExpression(props.map(([n, v]) => t.objectProperty(t.stringLiteral(n), typeof v === 'number' ? val(v) : v))), ctx]);
-    return root ? t.callExpression(t.identifier('_$mk'), [c, t.cloneNode(row.key, true)]) : c;
+    const c = t.callExpression(t.identifier(tag), [
+      t.objectExpression(
+        props.map(([n, v, html]) =>
+          t.objectProperty(
+            t.stringLiteral(n),
+            typeof v === 'number' ? (html ? t.callExpression(t.identifier('_$m'), [val(v)]) : val(v)) : v,
+          ),
+        ),
+      ),
+      ctx,
+    ]);
+    return root ? t.callExpression(t.identifier('_$mk'), [c, t.cloneNode(row.key, true), ...(row.domH ? [t.numericLiteral(row.k)] : [])]) : c;
   };
   const at = row.vals.length;
   row.comp[at] = { own, call };
   return [rowValue(row, call((i) => t.cloneNode(row.vals[i], true)), [2, [...row.path]], null, cx)];
+}
+
+function withCx(cx, patch, fn) {
+  const saved = Object.keys(patch).map((k) => [k, cx[k]]);
+  Object.assign(cx, patch);
+  try {
+    return fn();
+  } finally {
+    for (const [k, v] of saved) cx[k] = v;
+  }
 }
 
 /** Does the code at `path` read a name whose binding passes `test`? */
@@ -928,7 +975,7 @@ function children(p, cx, top, parts, row) {
     else if (row) {
       // A hole in a row: the text of its element when it is the only child, otherwise the row is made again.
       if (!p.node.children.every((x) => x === c.node || (t.isJSXText(x) && cleanText(x.value) === ''))) row.whole = true;
-      inner(c.get('expression'), { ...cx, hs: null, inRow: true });
+      withCx(cx, { hs: null, inRow: row }, () => inner(c.get('expression'), cx));
       parts.push(rowValue(row, t.callExpression(t.identifier('_$h'), [c.node.expression]), [0, [...row.path]], c.get('expression'), cx));
     } else if (top && cx.kind === 'component' && keyedList(c, cx, parts)) continue;
     else hole(c, cx, top, parts);
@@ -944,7 +991,7 @@ function hole(c, cx, top, parts) {
   cx.at = cx.binds?.length; // in a component, the binding it becomes: components rendered in it look for theirs there
   const live = cx.live;
   cx.live ||= top && changes(c.get('expression'), cx); // it renders again when what it reads changes
-  inner(c.get('expression'), cx);
+  withCx(cx, cx.inRow ? { hs: null } : {}, () => inner(c.get('expression'), cx));
   cx.live = live;
   const ex = t.callExpression(t.identifier('_$h'), [c.node.expression]);
   if (top && (cx.dyn > dyn || changes(c.get('expression'), cx))) {
@@ -1045,7 +1092,7 @@ function keyedList(c, cx, parts) {
       if (/^[A-Z]/.test(x.node.name.name)) comps = true;
     },
   });
-  const row = { k, root: rowEl.node, scope: fn.scope, vals: [], hs: [], parts: [], outer: [], path: [], whole: false, key: null, comps, comp: [] };
+  const row = { k, fn: fn.node, root: rowEl.node, scope: fn.scope, vals: [], hs: [], parts: [], outer: [], path: [], whole: false, key: null, comps, comp: [] };
   // Does the row read its index? Then a row moved to another index is worked out again.
   const index = fn.node.params[1];
   const byIndex = !!index && (!t.isIdentifier(index) || refs(rowEl, (b) => b.identifier === index));
@@ -1153,8 +1200,20 @@ function componentCall(p, cx, tag, top) {
     const v = a.get('value');
     // A function prop: a handler of this component, which the child calls from its own handlers.
     if (/^on/.test(name) || (v.isJSXExpressionContainer() && v.get('expression').isFunction())) {
-      if (!cx.hs) fail(`a function prop (${name}) goes to a component inside a component, where it runs as a handler`, a.node);
+      if (!cx.hs && !cx.inRow) fail(`a function prop (${name}) goes to a component inside a component, where it runs as a handler`, a.node);
       if (!v.isJSXExpressionContainer()) fail(`${name} takes a function: ${name}={(x) => ...}`, a.node);
+      if (cx.inRow) {
+        if (p.getFunctionParent().node !== cx.inRow.fn) fail('put the handler on an element of the list row, not inside {...}', a.node);
+        cx.lk = true;
+        props.push(
+          t.objectProperty(
+            t.stringLiteral(name),
+            t.callExpression(t.identifier('_$f'), [t.stringLiteral(`r${cx.inRow.hs.length}`), owner(cx, true)[1], t.arrayExpression([t.numericLiteral(cx.inRow.k), t.cloneNode(cx.inRow.key, true)])]),
+          ),
+        );
+        cx.inRow.hs.push(v.node.expression);
+        continue;
+      }
       let h;
       if (top) {
         h = t.numericLiteral(cx.hs.length);
@@ -1197,8 +1256,9 @@ function componentCall(p, cx, tag, top) {
   let ctx = cx.cId;
   if (cx.mode === 'client' && (live || !top)) {
     cx.b = true;
-    const keys = !live && cx.keys ? [t.arrayExpression(cx.keys.map((k) => t.cloneNode(k, true)))] : []; // the keyed rows it's in, if any
-    ctx = t.callExpression(t.memberExpression(t.identifier('_$B'), t.identifier('h')), [t.numericLiteral(live ? cx.binds.length : cx.at), ...keys]);
+    const keys = !live ? [...(cx.inRow ? [cx.inRow.key] : []), ...(cx.keys ?? [])] : []; // the keyed rows it's in, if any
+    const at = cx.inRow ? cx.inRow.k : live ? cx.binds.length : cx.at;
+    ctx = t.callExpression(t.memberExpression(t.identifier('_$B'), t.identifier('h')), [t.numericLiteral(at), ...(keys.length ? [t.arrayExpression(keys.map((k) => t.cloneNode(k, true)))] : [])]);
   }
   const call = t.callExpression(t.identifier(tag), [t.objectExpression(props), ctx]);
   if (!live) return [call];

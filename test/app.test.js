@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApp, serializeCookie, parseCookies, securityHeaders, redirect, reply } from '../src/app.js';
 import { _$m } from '../src/rt.js';
@@ -165,10 +165,14 @@ let url;
 beforeAll(async () => {
   mkdirSync(join(dir, 'client/c'), { recursive: true });
   mkdirSync(join(dir, 'public/sub'), { recursive: true });
+  mkdirSync(join(dir, 'public/.well-known'), { recursive: true });
   writeFileSync(join(dir, 'client/c/x.js'), 'export {}');
   writeFileSync(join(dir, 'public/style.css'), 'p{}');
   writeFileSync(join(dir, 'public/file.bin'), 'bin');
+  writeFileSync(join(dir, 'public/.env'), 'SECRET=1');
+  writeFileSync(join(dir, 'public/.well-known/security.txt'), 'Contact: mailto:sec@example.com');
   writeFileSync(join(dir, 'secret.txt'), 'secret');
+  symlinkSync(join(dir, 'secret.txt'), join(dir, 'public/leak.txt'));
   url = await start();
 });
 afterAll(() => Promise.all(servers.map((s) => new Promise((ok) => s.close(ok)))));
@@ -225,11 +229,16 @@ describe('files', () => {
     expect((await fetch(url + '/file.bin')).headers.get('content-type')).toBe('application/octet-stream');
   });
 
-  it('never serves folders or anything outside them', async () => {
+  it('never serves folders, dotfiles, symlinks outside root, null bytes, or anything outside them', async () => {
     expect((await fetch(url + '/sub')).status).toBe(404);
     expect((await fetch(url + '/..%2f..%2f..%2fpackage.json')).status).toBe(404);
     expect((await fetch(url + '/..%2fsecret.txt')).status).toBe(404);
     expect((await fetch(url + '/c/..%2f..%2fsecret.txt')).status).toBe(404);
+    expect((await fetch(url + '/leak.txt')).status).toBe(404);
+    expect((await fetch(url + '/.env')).status).toBe(404);
+    expect((await fetch(url + '/style.css%00.png')).status).toBe(404);
+    expect((await fetch(url + '/%5c..%2fsecret.txt')).status).toBe(404);
+    expect((await fetch(url + '/.well-known/security.txt')).status).toBe(200);
     expect((await fetch(url + '/%E0%A4%A')).status).toBe(400);
   });
 
@@ -246,6 +255,7 @@ describe('routes', () => {
     expect(await (await fetch(url + '/num/12')).json()).toEqual({ id: 12 });
     expect(await (await fetch(url + '/num/-1.5')).json()).toEqual({ id: -1.5 });
     expect((await fetch(url + '/num/12a')).status).toBe(404);
+    expect((await fetch(url + `/num/${'9'.repeat(400)}`)).status).toBe(404);
   });
 
   it('match fixed paths before parameters, and decode parameters', async () => {
@@ -270,6 +280,9 @@ describe('routes', () => {
     expect((await fetch(url + '/evil', { redirect: 'manual' })).status).toBe(500);
     expect(() => redirect('https://x.org')).toThrow('redirect() goes to a path on this site');
     expect(() => redirect('/\\evil')).toThrow();
+    expect(() => redirect('/\t/evil')).toThrow('redirect() URL has invalid characters');
+    expect(() => redirect('javascript:alert(1)', { external: true })).toThrow('redirect() external URL must use http: or https:');
+    expect(() => redirect('/', { status: 200 })).toThrow('redirect() status must be 3xx');
   });
 
   it('answer 204 for nothing, 404 for notFound(), and 500 for anything else', async () => {
@@ -320,6 +333,9 @@ describe('routes', () => {
     expect(await kept(dev, '[{"c":"/c/A.js","s":{"n":2}}]')).toEqual([{ c: '/c/A.js', s: { n: 2 } }]);
     expect(await kept(dev, 'not json')).toEqual([]);
     expect(await kept(dev, '{"0":{}}')).toEqual([]);
+    const [keptProto] = await kept(dev, '[{"__proto__":{"polluted":1},"ok":2}]');
+    expect(keptProto).toEqual({ ok: 2 });
+    expect(Object.hasOwn(keptProto, '__proto__')).toBe(false);
     expect(await kept(dev)).toBe(null);
     expect(await kept(url, '{"0":{}}')).toBe(null); // not in dev
     const k = await fetch(dev + '/kept-k', { headers: { 'x-goal-hmr': '[null,{"c":"/c/A.js","s":{"n":2}}]' } });
@@ -339,13 +355,17 @@ describe('routes', () => {
   });
 
   it('set cookies with safe defaults, and read them', async () => {
-    const res = await fetch(url + '/cookie', { headers: { cookie: `${COOKIE}; a=%E0%A4%A; b=x%20y; junk; =v` } });
+    const res = await fetch(url + '/cookie', { headers: { cookie: `${COOKIE}; a=%E0%A4%A; b=x%20y; __proto__=bad; constructor=bad; junk; =v` } });
     expect(res.headers.getSetCookie()).toEqual([
       'theme=dark%20mode; Path=/; SameSite=Lax; Max-Age=60; HttpOnly; Secure',
       'js=1; Path=/; SameSite=Strict',
     ]);
     expect(await res.json()).toEqual({ goal_csrf: TOKEN, a: '%E0%A4%A', b: 'x y' });
     expect(() => serializeCookie('a b', 'x')).toThrow('has characters a cookie name can');
+    expect(() => serializeCookie('a', 'x', { path: '/; Domain=evil.com' })).toThrow('has characters a cookie path can');
+    expect(() => serializeCookie('a', 'x', { sameSite: 'Evil' })).toThrow('cookie sameSite must be Lax, Strict, or None');
+    expect(() => serializeCookie('a', 'x', { sameSite: 'None', secure: false })).toThrow('cookie with SameSite=None must be Secure');
+    expect(() => serializeCookie('a', 'x', { maxAge: NaN })).toThrow('cookie maxAge must be a finite number');
     expect(parseCookies()).toEqual({});
   });
 });
@@ -454,6 +474,23 @@ describe('the rate limit', () => {
     }
   });
 
+  it('bounds the rate limit client table to prevent memory exhaustion', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(3_000_000);
+    try {
+      const base = await start({ config: { rateLimit: { max: 1, window: 60_000, cap: 2 }, trustProxy: true } });
+      const as = (ip) => send(base, { 'x-forwarded-for': ip });
+      await as('1.1.1.1');
+      now.mockReturnValue(3_030_000);
+      await as('2.2.2.2');
+      await as('3.3.3.3'); // cap reached: evicts oldest (1.1.1.1)
+      expect(await as('1.1.1.1')).toBe(403); // 1.1.1.1 was evicted so it starts fresh instead of 429
+      now.mockReturnValue(3_100_000);
+      await as('4.4.4.4'); // cap reached after window expiry: prune clears expired entries
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('can be turned off', async () => {
     const base = await start({ config: { rateLimit: false } });
     for (let i = 0; i < 125; i++) expect(await send(base)).toBe(403);
@@ -503,10 +540,13 @@ describe('requests that change things', () => {
     expect((await (await post('/items', `_method=get&_csrf=${TOKEN}`)).json()).method).toBe('POST');
   });
 
-  it('read multipart forms: the fields in form, the files in files, and refuse a broken one', async () => {
+  it('read multipart forms: the fields in form, the files in files, ignore unsafe keys, and refuse a broken one', async () => {
     const fd = new FormData();
     fd.append('_csrf', TOKEN);
     fd.append('title', 'Trip');
+    fd.append('__proto__', 'bad');
+    fd.append('toString', new File(['bad'], 'x.txt', { type: 'text/plain' }));
+    fd.append('constructor', new File(['bad'], 'y.txt', { type: 'text/plain' }));
     fd.append('photo', new File(['abc'], 'a.txt', { type: 'text/plain' }));
     fd.append('photo', new File(['de'], 'b.png', { type: 'image/png' }));
     fd.append('empty', new File([], '')); // a file input with nothing chosen: an empty field
@@ -514,6 +554,7 @@ describe('requests that change things', () => {
     expect(await res.json()).toEqual({
       form: { title: 'Trip', empty: '' },
       files: {
+        toString: [{ name: 'x.txt', type: 'text/plain', size: 3, text: 'bad' }],
         photo: [
           { name: 'a.txt', type: 'text/plain', size: 3, text: 'abc' },
           { name: 'b.png', type: 'image/png', size: 2, text: 'de' },
@@ -527,6 +568,9 @@ describe('requests that change things', () => {
   it('read JSON, refuse other bodies, and limit their size', async () => {
     const h = { 'content-type': 'application/json', 'x-csrf-token': TOKEN };
     expect((await (await post('/items', '{"a":[1]}', h)).json()).json).toEqual({ a: [1] });
+    const protoRes = await (await post('/items', '{"__proto__":{"polluted":1},"constructor":{"x":1},"nested":{"prototype":{"y":1},"ok":2}}', h)).json();
+    expect(protoRes.json).toEqual({ nested: { ok: 2 } });
+    expect(({}).polluted).toBe(undefined);
     expect((await post('/items', '{bad', h)).status).toBe(400);
     expect((await post('/items', 'x', { 'content-type': 'text/plain', 'x-csrf-token': TOKEN })).status).toBe(415);
     expect((await fetch(url + '/items', { method: 'POST', headers: { cookie: COOKIE, 'x-csrf-token': TOKEN } })).status).toBe(200);
@@ -549,9 +593,52 @@ describe('without a network', () => {
     });
   const fake = (method, encrypted, headers = {}) => Object.assign(new EventEmitter(), { method, url: '/', headers, socket: { encrypted }, resume() {} });
 
-  it('adds HSTS when the connection is TLS', async () => {
+  it('adds HSTS when the connection is TLS or via trusted proxy', async () => {
     const r = await call(fake('GET', true));
     expect(r.headers['strict-transport-security']).toBe('max-age=63072000; includeSubDomains');
+    const proxied = await call(fake('GET', false, { 'x-forwarded-proto': 'https' }), { config: { trustProxy: true } });
+    expect(proxied.headers['strict-transport-security']).toBe('max-age=63072000; includeSubDomains');
+  });
+
+  it('rejects HTTP origin over TLS, respects trusted forwarded host, and rejects malformed URLs or oversized Content-Length', async () => {
+    const end = (req) => (queueMicrotask(() => req.emit('end')), req);
+    const tlsDowngrade = await call(end(fake('POST', true, { host: 'app.example', origin: 'http://app.example', cookie: COOKIE, 'x-csrf-token': TOKEN })));
+    expect(tlsDowngrade.status).toBe(403);
+    const trustedOrigin = await call(
+      end(fake('POST', false, { host: 'internal:5648', 'x-forwarded-host': 'app.example', 'x-forwarded-proto': 'https', origin: 'https://app.example', cookie: COOKIE, 'x-csrf-token': TOKEN })),
+      { config: { trustProxy: true } },
+    );
+    expect(trustedOrigin.status).toBe(405); // passed CSRF check, reached route matching
+    const badUrl = await call(Object.assign(new EventEmitter(), { method: 'GET', url: 'http://[invalid', headers: {}, socket: { encrypted: false }, resume() {} }));
+    expect(badUrl.status).toBe(400);
+    for (const u of ['//evil.example/x', '/\\evil', '/\x00']) {
+      const r = await call(Object.assign(new EventEmitter(), { method: 'GET', url: u, headers: {}, socket: { encrypted: false }, resume() {} }));
+      expect(r.status).toBe(400);
+    }
+    const badHost = await call(end(fake('POST', false, { host: 'evil.com@good.com', origin: 'http://good.com', cookie: COOKIE, 'x-csrf-token': TOKEN })));
+    expect(badHost.status).toBe(403);
+    let seenHost = null;
+    const tenantApp = createApp([{ method: 'GET', path: '/', handler: (r, x) => x.json({ ok: true }) }], {
+      log: () => {},
+      config: { tenant: ({ host }) => ((seenHost = host), { id: 1 }) },
+    });
+    await new Promise((ok) => tenantApp(Object.assign(new EventEmitter(), { method: 'GET', url: '/', headers: { host: 'bad/host' }, socket: { encrypted: false }, resume() {} }), { writeHead() {}, end: ok, on() {} }));
+    expect(seenHost).toBe('');
+    const corsApp = createApp([{ method: 'GET', path: '/api/x', api: '/api', handler: (r, x) => x.json(1) }], { log: () => {}, config: { cors: '*' } });
+    const optRes = await new Promise((ok) =>
+      corsApp(
+        Object.assign(new EventEmitter(), { method: 'OPTIONS', url: '/api/x', headers: { origin: 'https://a.example', 'access-control-request-headers': 'x-a,'.repeat(300) }, socket: { encrypted: false }, resume() {} }),
+        { writeHead(s, h) { this.s = s; this.h = h; }, end() { ok({ status: this.s, headers: this.h }); }, on() {} },
+      ),
+    );
+    expect(optRes.status).toBe(204);
+    expect(optRes.headers['access-control-allow-headers']).toBe(undefined);
+    const bigHeader = await call(fake('POST', false, { 'content-length': '99999999' }), { config: { bodyLimit: 100 } });
+    expect(bigHeader.status).toBe(413);
+    const streamedBig = fake('POST', false);
+    const streamedDone = call(streamedBig, { config: { bodyLimit: 5 } });
+    streamedBig.emit('data', Buffer.from('123456'));
+    expect((await streamedDone).status).toBe(413);
   });
 
   it('answers 500 when the request body fails', async () => {

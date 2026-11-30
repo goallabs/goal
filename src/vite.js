@@ -15,7 +15,7 @@
 // css.js), and the app's .env is read into process.env as goal dev reads it. The files' style blocks
 // are one stylesheet, /_goal/style.css, which each page links.
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from './compiler.js';
@@ -99,13 +99,25 @@ export function goal({ config = {} } = {}) {
       return r.server;
     },
     configureServer(server) {
-      // Before Vite's own middleware: the .goal files stay on the server, as with goal build.
+      // Before Vite's own middleware: the .goal files and .env stay on the server, as with goal build.
       server.middlewares.use(async (req, res, next) => {
-        if (/\.goal(\?|$)/.test(req.url)) return res.writeHead(404).end();
+        let pathname;
+        try {
+          pathname = decodeURIComponent(req.url.split(/[?#]/)[0]).replaceAll('\\', '/');
+        } catch {
+          return res.writeHead(400).end();
+        }
+        if (pathname.includes('\0') || /(?:^|\/)\.\.(?:\/|$)/.test(pathname) || /\.goal(?:$|\/)/i.test(pathname) || /(?:^|\/)\.(?!well-known(?:\/|$))/i.test(pathname))
+          return res.writeHead(404).end();
         // A stylesheet in public/, through the app's PostCSS
-        const path = req.url.split('?')[0];
-        const file = join(server.config.publicDir, path);
-        const css = path.endsWith('.css') && file.startsWith(join(server.config.publicDir, sep)) && existsSync(file) && (await postcss(root, true));
+        const pub = resolve(server.config.publicDir);
+        const file = resolve(pub, '.' + pathname);
+        const isPublicCss =
+          pathname.endsWith('.css') &&
+          file.startsWith(pub + sep) &&
+          statSync(file, { throwIfNoEntry: false })?.isFile() &&
+          realpathSync(file).startsWith(realpathSync(pub) + sep);
+        const css = isPublicCss && (await postcss(root, true));
         if (!css) return next();
         let out;
         try {

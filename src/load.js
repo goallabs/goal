@@ -67,7 +67,7 @@ const live = {};
 let n = 0;
 
 /** New state for call() var `k` of instance `i`: the loader runs the component with it. */
-const set = (i, k, v) => document.querySelector(`[m-i="${i}"]`)?.dispatchEvent(new CustomEvent('goal:set', { bubbles: true, detail: { [k]: v } }));
+const set = (i, k, v) => document.dispatchEvent(new CustomEvent('goal:set', { detail: [i, { [k]: v }] }));
 
 /** Stops the request of state `s`; its answer, if one comes, goes nowhere. */
 const stop = (s) => {

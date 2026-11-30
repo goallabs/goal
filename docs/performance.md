@@ -49,6 +49,25 @@ Each figure is the ratio to vanillajs in that run. 0.8 clears and selects rows f
 the same within the run's noise. Its JavaScript is 4.0 kB compressed (3.3 kB in 0.1), for the features
 added since: types, components rendered in the browser, scoped styles.
 
+### goal.js 0.8.10 against vanillajs
+
+On 30 November 2026 in headless Chrome (`15` iterations with `4x` CPU throttling), keyed list
+matching, flat property-chain setters and detached container batching brought total time across the
+nine operations to **`1.03x`** geometric mean (`1.0305x`) against `vanillajs`:
+
+| Operation | goal.js | vanillajs | Ratio |
+|---|---|---|---|
+| Create 1,000 rows | 19.2 ms | 19.2 ms | 1.00 |
+| Replace all rows | 20.8 ms | 20.2 ms | 1.03 |
+| Partial update (every 10th row) | 12.2 ms | 10.9 ms | 1.12 |
+| Select a row | 3.5 ms | 3.2 ms | 1.09 |
+| Swap rows | 13.2 ms | 13.4 ms | 0.99 |
+| Remove a row | 10.1 ms | 10.5 ms | 0.96 |
+| Create 10,000 rows | 207.1 ms | 205.8 ms | 1.01 |
+| Append 1,000 rows | 23.5 ms | 22.5 ms | 1.04 |
+| Clear rows | 9.6 ms | 9.2 ms | 1.04 |
+| **Geometric mean** | — | — | **1.03** |
+
 ## A 100,000-row virtual list
 
 The repository's `examples/virtual` is a virtual list of 100,000 rows whose structure differs from row

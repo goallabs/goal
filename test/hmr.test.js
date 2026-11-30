@@ -69,6 +69,18 @@ describe('live updates in goal dev', () => {
     expect(document.activeElement.id).toBe('t');
   });
 
+  it('keeps fragment component state across updates', async () => {
+    const { send, next, sent } = setup(
+      `<!--$g [0,"/c/F.F.js?v=1",{"n":2},null]--><span>2</span><!--/$g--><!--$g [1,"/c/G.G.js?v=1",null,null]--><b>g</b><!--/$g-->${EVENTS(['click'])}`,
+    );
+    const second = [...document.body.childNodes].find((n) => n.nodeType === 8 && n.data.includes('/c/G.G.js'));
+    second.$g = [1, '/c/G.G.js?v=1', null, null];
+    next.html = `<!doctype html><html><head><title>F</title></head><body><!--$g [0,"/c/F.F.js?v=2",{"n":2},null]--><span>2</span><!--/$g-->${EVENTS(['click'])}</body></html>`;
+    send({ type: 'update', version: 'v2' });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].kept).toEqual([{ c: '/c/F.F.js', s: { n: 2 } }, { c: '/c/G.G.js', s: {} }]);
+  });
+
   it('keep the focus on an element without an id, by where it is in its component, and the caret', async () => {
     const page = (top, b) =>
       `${top}<div m-c="/c/A.A.js" m-i="0" m-s='{}'><p>a</p></div><div m-c="/c/B.B.js" m-i="1" m-s='{}'><button>-</button><span><input value="hello"></span>${b}</div>`;

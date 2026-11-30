@@ -1,11 +1,12 @@
 <img src="https://goallabs.github.io/goal/assets/goal.svg" alt="" width="72" height="72">
 
-# goal.js
+# goal.js — the developer ultimate reactive framework goal
 
 A compiled JavaScript framework where **`var` is state** and **`let`/`const` are computed**. Pages are
 rendered on the server and the browser **resumes** them instead of hydrating: no component code runs at
-load, and each component's code, in a small chunk of its own, loads on its first event. Components
-reach the server through **server functions**, with no `async` and no `fetch`. It is **secure by
+load, and each component's code, in a small chunk of its own, loads on its first event. Keyed lists
+match `vanillajs` within 3% overall (`1.03x` geometric mean on `js-framework-benchmark`), components
+reach the server through **server functions**, with no `async` and no `fetch`, and it is **secure by
 default**.
 
 **Documentation: <https://goallabs.github.io/goal/>**

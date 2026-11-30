@@ -21,8 +21,8 @@ export function Counter({ start }) {
 }
 ```
 
-A component is a top-level function with a capitalised name that ends in `return <element>`: one
-element, not a fragment, and no other `return`. It takes at most one parameter, its props.
+A component is a top-level function with a capitalised name that ends in `return <element>` or
+`return <>...</>`, with no other `return`. It takes at most one parameter, its props.
 
 ## State and computed values
 

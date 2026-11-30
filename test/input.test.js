@@ -92,6 +92,7 @@ describe('typed route input: requests', () => {
     expect(await (await call('/api/notes?page=2&all=true&q=7')).json()).toEqual({ page: 2, all: true, q: '7' });
     expect(await (await call('/api/notes?page=-1.5&all=false')).json()).toEqual({ page: -1.5, all: false });
     expect(await (await call('/api/notes?page=two&all=maybe')).json()).toEqual({ error: 'Bad request', problems: ['query.page: expected number', 'query.all: expected boolean'] });
+    expect(await (await call('/api/notes?page=' + '9'.repeat(400))).json()).toEqual({ error: 'Bad request', problems: ['query.page: expected number'] });
     expect(await (await call('/api/notes')).json()).toEqual({ error: 'Bad request', problems: ['query.page: missing'] });
     const form = await call('/form', 'n=3&ok=on', { 'content-type': 'application/x-www-form-urlencoded' });
     expect(await form.json()).toEqual({ n: 3, ok: true });
