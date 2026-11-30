@@ -75,6 +75,8 @@ only while rendering on the server never reach the page.
 - Static files are served only from `public/` and the chunks folder.
 - Error details (the stack) are shown only in `goal dev`. Otherwise the page is a plain error page, and
   the error is logged.
+- Interactive API docs (`/_docs` and `/_docs/openapi.json`) run automatically in `goal dev` when an
+  app has `api` routes, and stay off in production unless *config* `apiDocs` enables them.
 
 ## Errors
 

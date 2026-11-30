@@ -95,7 +95,7 @@ function configure(app, c, log) {
   log(`  added ${missing.join(', ')} to goal.config.js`);
 }
 
-const sh = (cmd, cwd) => execSync(cmd, { cwd, stdio: 'inherit' });
+export const sh = (cmd, cwd) => execSync(cmd, { cwd, stdio: 'inherit' });
 
 /**
  * Sets a tool up in the app: `spec` is the recipe's name, with a version to pick the recipe for one

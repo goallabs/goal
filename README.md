@@ -39,6 +39,13 @@ export function Counter({ start }) {
 ## Install
 
 ```bash
+npx goal create my-app                                    # interactive setup (template, Drizzle/Prisma, Tailwind)
+npx goal create my-app -t notes --db drizzle --tailwind   # or pass options directly
+```
+
+Or add `goaljs` to an existing project:
+
+```bash
 npm install goaljs
 npx goal dev .        # build the app in this folder, serve it on http://localhost:5648, update live on save
 ```

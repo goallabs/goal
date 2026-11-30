@@ -85,9 +85,9 @@ group /api api {
     if (request.headers.authorization !== 'Bearer k') return json({ error: 'sign in' }, 401);
     request.user = 'ann';
   }
-  route GET /me { return json({ user: request.user, cookies: request.cookies }); }
+  route GET /me { return { user: request.user, cookies: request.cookies, text: request.text }; }
   route POST /notes { return json({ got: request.json, by: request.user }, 201); }
-  route POST /hook { return reply(request.body.toString()); }
+  route POST /hook { return reply(request.text); }
   route GET /gone { return notFound(); }
   route GET /n/{id: number} { return json(id); }
   route GET /crumb { cookie('a', 'b'); return json(1); }
@@ -96,6 +96,7 @@ group /api api {
     route GET /who { return json(request.order); }
   }
 }
+route GET /health api { return { ok: true }; }
 group /admin {
   before { if (!request.query.admin) return redirect('/'); }
   route GET / { return <main>admin</main>; }
@@ -127,9 +128,11 @@ describe('route groups: requests', () => {
 
   it('take requests from other programs in an api group: no CSRF check, and no cookies either way', async () => {
     const url = await start();
-    const res = await fetch(url + '/api/notes', { method: 'POST', headers: { ...auth, 'content-type': 'application/json', cookie: 'sid=1' }, body: '{"t":"x"}' });
+    const res = await fetch(url + '/api/notes', { method: 'POST', headers: { ...auth, 'content-type': 'application/problem+json', cookie: 'sid=1' }, body: '{"t":"x"}' });
     expect([res.status, res.headers.get('set-cookie'), await res.json()]).toEqual([201, null, { got: { t: 'x' }, by: 'ann' }]);
-    expect(await (await fetch(url + '/api/me', { headers: { ...auth, cookie: 'sid=1' } })).json()).toEqual({ user: 'ann', cookies: {} });
+    expect(await (await fetch(url + '/api/me', { headers: { ...auth, cookie: 'sid=1' } })).json()).toEqual({ user: 'ann', cookies: {}, text: '' });
+    const health = await fetch(url + '/health');
+    expect([health.status, await health.json()]).toEqual([200, { ok: true }]);
     // Outside the group, the defaults stay
     expect((await fetch(url + '/')).headers.get('set-cookie')).toContain('goal_csrf=');
   });
@@ -166,12 +169,14 @@ describe('route groups: requests', () => {
     expect((await fetch(closed + '/api/me', { headers: { ...auth, ...o } })).headers.get('access-control-allow-origin')).toBe(null);
     const any = await start({ cors: '*' });
     const r = await fetch(any + '/api/me', { headers: { ...auth, ...o } });
-    expect([r.headers.get('access-control-allow-origin'), r.headers.get('vary')]).toEqual(['*', null]);
+    expect([r.headers.get('access-control-allow-origin'), r.headers.get('cross-origin-resource-policy'), r.headers.get('vary')]).toEqual(['*', 'cross-origin', null]);
+    const miss = await fetch(any + '/api/nothing', { headers: o });
+    expect([miss.status, miss.headers.get('access-control-allow-origin')]).toEqual([404, '*']);
     const listed = await start({ cors: ['https://app.example'] });
     const yes = await fetch(listed + '/api/me', { headers: { ...auth, ...o } });
-    expect([yes.headers.get('access-control-allow-origin'), yes.headers.get('vary')]).toEqual(['https://app.example', 'Origin']);
+    expect([yes.headers.get('access-control-allow-origin'), yes.headers.get('cross-origin-resource-policy'), yes.headers.get('vary')]).toEqual(['https://app.example', 'cross-origin', 'Origin']);
     const no = await fetch(listed + '/api/me', { headers: { ...auth, origin: 'https://evil.example' } });
-    expect([no.headers.get('access-control-allow-origin'), no.headers.get('vary')]).toEqual([null, 'Origin']);
+    expect([no.headers.get('access-control-allow-origin'), no.headers.get('cross-origin-resource-policy'), no.headers.get('vary')]).toEqual([null, 'same-origin', 'Origin']);
     expect((await fetch(listed + '/', { headers: o })).headers.get('access-control-allow-origin')).toBe(null);
   });
 
@@ -191,6 +196,8 @@ describe('route groups: requests', () => {
     expect((await ask('https://app.example')).headers.get('access-control-allow-headers')).toBe(null);
     const no = await ask('https://evil.example', 'authorization');
     expect([no.status, no.headers.get('access-control-allow-methods'), no.headers.get('access-control-allow-headers')]).toEqual([204, null, null]);
+    const missOpt = await fetch(url + '/api/missing', { method: 'OPTIONS', headers: { origin: 'https://app.example' } });
+    expect([missOpt.status, missOpt.headers.get('allow'), missOpt.headers.get('access-control-allow-origin')]).toEqual([204, 'OPTIONS', 'https://app.example']);
     // Outside an api group, OPTIONS is a method like any other
     expect((await fetch(url + '/admin', { method: 'OPTIONS' })).status).toBe(403);
   });

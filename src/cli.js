@@ -1,22 +1,61 @@
 // goal build [app] | goal start [app] [--port N] | goal dev [app] [--port N] | goal check [app]
-// | goal add [tool] [app]
+// | goal add [tool] [app] | goal create [app] [--template name] [--db drizzle|prisma] [--tailwind]
 
 import { build, serve, dev, check } from './build.js';
 import { add } from './add.js';
+import { create } from './create.js';
 
-const USAGE = 'usage: goal build|start|dev|check [app folder] [--port 5648]\n       goal add [tool] [app folder]';
+const USAGE =
+  'usage: goal build|start|dev|check [app folder] [--port 5648]\n       goal add [tool] [app folder]\n       goal create [app folder] [--template starter|notes|api|minimal] [--db none|drizzle|prisma] [--tailwind]';
 
-/** The command, the app's folder (the current one by default), the port (5648 by default), and goal add's tool. */
+function takeVal(rest, names) {
+  for (const flag of names) {
+    const i = rest.indexOf(flag);
+    if (i >= 0) return rest.splice(i, 2)[1];
+  }
+}
+
+function takeFlag(rest, names) {
+  let hit = false;
+  for (const flag of names) {
+    const i = rest.indexOf(flag);
+    if (i >= 0) {
+      rest.splice(i, 1);
+      hit = true;
+    }
+  }
+  return hit;
+}
+
+/** The command, the app's folder (the current one by default), the port (5648 by default), and subcommand options. */
 export function args(argv) {
   const [cmd, ...rest] = argv;
   const i = rest.indexOf('--port');
   const port = i < 0 ? 5648 : Number(rest.splice(i, 2)[1]);
+  if (cmd === 'create') {
+    const template = takeVal(rest, ['--template', '-t']);
+    const db = takeVal(rest, ['--db']);
+    const tailwind = takeFlag(rest, ['--tailwind']) ? true : takeFlag(rest, ['--no-tailwind']) ? false : undefined;
+    const yes = takeFlag(rest, ['--yes', '-y']) || undefined;
+    const install = takeFlag(rest, ['--no-install']) ? false : undefined;
+    const list = takeFlag(rest, ['--list', '-l']) || undefined;
+    return { cmd, app: rest[0], port, template, db, tailwind, yes, install, list };
+  }
   const tool = cmd === 'add' ? rest.shift() : undefined;
   return { cmd, app: rest[0] ?? '.', port, tool };
 }
 
 export async function main(argv, log = console.log, opts = {}) {
-  const { cmd, app, port, tool } = args(argv);
+  const { cmd, app, port, tool, ...createOpts } = args(argv);
+  if (cmd === 'create') {
+    try {
+      await create(app, { ...createOpts, log, ...opts });
+      return 0;
+    } catch (e) {
+      log(e.message);
+      return 1;
+    }
+  }
   if (cmd === 'add') {
     try {
       await add(app, tool, { log, ...opts });

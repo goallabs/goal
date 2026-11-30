@@ -52,6 +52,7 @@ group /api api {
   before { if (request.headers.authorization !== 'k') return json({ error: 'sign in' }, 401); }
   route POST /notes (json: NewNote) { return json({ got: request.json.title }, 201); }
   route GET /notes (query: { page: number, all?: boolean, q?: string }) { return json(request.query); }
+  route GET /hdr (headers: { 'x-token': string, 'x-ver'?: number }) { return { token: request.headers['x-token'], ver: request.headers['x-ver'] }; }
 }
 route POST /form (form: { n: number, ok: boolean }) { return json(request.form); }
 `;
@@ -96,6 +97,8 @@ describe('typed route input: requests', () => {
     expect(await (await call('/api/notes')).json()).toEqual({ error: 'Bad request', problems: ['query.page: missing'] });
     const form = await call('/form', 'n=3&ok=on', { 'content-type': 'application/x-www-form-urlencoded' });
     expect(await form.json()).toEqual({ n: 3, ok: true });
+    expect(await (await call('/api/hdr', undefined, { 'x-token': 'abc', 'x-ver': '2' })).json()).toEqual({ token: 'abc', ver: 2 });
+    expect(await (await call('/api/hdr')).json()).toEqual({ error: 'Bad request', problems: ['headers.x-token: missing'] });
   });
 
   it('answers a page route with an error page that lists the problems', async () => {

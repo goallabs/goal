@@ -5,9 +5,23 @@ nav_order: 2
 
 # Getting started
 
-## Install
+## Create a new app
 
-goal.js needs Node.js. Make a folder for your app and install it there:
+goal.js needs Node.js. Create a new app interactively, or pass flags directly:
+
+```bash
+npx goal create my-app
+cd my-app && npm run dev
+```
+
+You can pick a template (`starter`, `notes`, `api`, or `minimal`), a database (`none`, `drizzle`, or `prisma`), and Tailwind CSS:
+
+```bash
+npx goal create my-app --template notes --db drizzle --tailwind
+npx goal create --list    # list templates and options
+```
+
+Or add goal.js to an existing folder:
 
 ```bash
 mkdir my-app && cd my-app
@@ -63,6 +77,7 @@ the page, with the file, line and column, until you fix it.
 ## Commands
 
 ```bash
+goal create <app>   # scaffold a new app (--template, --db drizzle|prisma, --tailwind)
 goal dev <app>      # build, serve with error details, update open pages when a file changes (--port 5648)
 goal build <app>    # compile into <app>/dist; prints the routes and each chunk's size
 goal start <app>    # serve a built app (--port 5648)

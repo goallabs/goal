@@ -23,6 +23,7 @@ import { _$ctx } from './render.js';
 import { _$lr } from './load.js';
 import { _$box } from './request.js';
 import { page } from './server.js';
+import { openapi, docsHtml } from './openapi.js';
 
 const TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -343,6 +344,18 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
   const sorted = table(routes);
   const limit = config.bodyLimit ?? 1_000_000;
   const tooMany = limiter(config.rateLimit, config.trustProxy);
+  const hasApi = sorted.some((r) => r.api);
+  const docsCfg =
+    config.apiDocs === false || (!config.apiDocs && (!dev || !hasApi))
+      ? null
+      : {
+          path: config.apiDocs?.path ?? '/_docs',
+          spec: config.apiDocs?.spec ?? '/_docs/openapi.json',
+          title: config.apiDocs?.title ?? 'API Docs',
+          version: config.apiDocs?.version ?? '1.0.0',
+          include: config.apiDocs?.include ?? 'api',
+        };
+  const docsSpec = docsCfg ? JSON.stringify(openapi(sorted, docsCfg), null, 2) : null;
   // Each request runs in a box that will hold it, so a server function can take it (see request.js)
   return (req, res) => {
     const box = {};
@@ -431,19 +444,22 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
       }
       let method = req.method === 'HEAD' ? 'GET' : req.method;
       let m = match(sorted, method, segs);
-      // No route, under the path of an api group (its parameters match anything): a JSON 404
-      if (!m) api = sorted.some((r) => r.api?.length <= segs.length && r.api.every((s, i) => s[0] === '{' || s === segs[i]));
-      if (m?.api) {
-        api = true;
+      // No route, under the path of an api group/route (its parameters match anything): a JSON 404 + CORS
+      api = Boolean(m?.api || (!m && sorted.some((r) => r.api?.length <= segs.length && r.api.every((s, i) => s[0] === '{' || s === segs[i]))));
+      if (api) {
         // Other sites may read the answers only when goal.config.js's cors lets them (no cookies are read, so none can be stolen)
         const origin = allowed(config.cors, req.headers.origin);
-        if (origin) headers['access-control-allow-origin'] = origin;
+        if (origin) {
+          headers['access-control-allow-origin'] = origin;
+          headers['cross-origin-resource-policy'] = 'cross-origin';
+        }
         if (config.cors && config.cors !== '*') headers.vary = 'Origin';
         if (req.method === 'OPTIONS') {
           const asked = req.headers['access-control-request-headers'];
+          const allow = m ? [...m.allow, 'OPTIONS'] : ['OPTIONS'];
           return send(204, null, null, {
-            allow: [...m.allow, 'OPTIONS'].join(', '),
-            ...(origin && { 'access-control-allow-methods': m.allow.join(', '), 'access-control-max-age': '600' }),
+            allow: allow.join(', '),
+            ...(origin && m && { 'access-control-allow-methods': m.allow.join(', '), 'access-control-max-age': '600' }),
             ...(origin && asked && asked.length <= 1024 && /^[\w-]+(\s*,\s*[\w-]+)*$/.test(asked) && { 'access-control-allow-headers': asked }),
           });
         }
@@ -476,7 +492,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
                 files[name].push({ name: v.name, type: v.type, size: v.size, data: Buffer.from(await v.arrayBuffer()) });
               }
             }
-          } else if (type === 'application/json') {
+          } else if (type === 'application/json' || type.endsWith('+json')) {
             try {
               data = safeJson(raw);
             } catch {
@@ -493,6 +509,10 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
         }
       }
 
+      if (!m && docsCfg && SAFE.has(req.method)) {
+        if (path === docsCfg.spec) return send(200, JSON_TYPE, docsSpec);
+        if (path === docsCfg.path) return send(200, HTML, docsHtml(base + docsCfg.spec, { title: docsCfg.title, nonce }));
+      }
       if (!m) return fail(404, 'Not found');
       if (m.allow) return send(405, ...(api ? [JSON_TYPE, JSON.stringify({ error: 'Method not allowed' })] : [HTML, errorPage('Method not allowed')]), { allow: m.allow.join(', ') });
 
@@ -506,7 +526,25 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
           return j < 0 ? null : kept.splice(j, 1)[0].s; // only that one: a component's children render before it
         };
       }
-      request = box.r = { method, path, url, tenant, base, params: m.params, query: safeFrom(url.searchParams), headers: req.headers, cookies: api ? {} : cookies, form, files, json: data, body: raw, signal: gone.signal };
+      request = box.r = {
+        method,
+        path,
+        url,
+        tenant,
+        base,
+        params: m.params,
+        query: safeFrom(url.searchParams),
+        headers: req.headers,
+        cookies: api ? {} : cookies,
+        form,
+        files,
+        json: data,
+        body: raw,
+        get text() {
+          return raw ? raw.toString('utf8') : '';
+        },
+        signal: gone.signal,
+      };
       const cookie = (name, value, opts) => {
         if (api) throw new Error('an api route answers without cookies: send a token in a header, like Authorization, instead');
         setCookies.push(serializeCookie(name, value, opts));
@@ -529,6 +567,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
       }
       if (out === undefined) return send(204);
       if (out?.[REPLY]) return out.stream ? await pipe(out) : send(out.status, out.type, out.body, out.headers);
+      if (api) return send(200, JSON_TYPE, JSON.stringify(out));
       throw new Error('a route returns markup, redirect(), json(), reply(), stream(), events(), notFound() or nothing');
     } catch (e) {
       if (e.status === 413) return fail(413, 'Too large');

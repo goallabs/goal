@@ -68,9 +68,23 @@ export function Counter({ start }) {
 
 # Getting started
 
-## Install
+## Create a new app
 
-goal.js needs Node.js. Make a folder for your app and install it there:
+goal.js needs Node.js. Create a new app interactively, or pass flags directly:
+
+```bash
+npx goal create my-app
+cd my-app && npm run dev
+```
+
+You can pick a template (`starter`, `notes`, `api`, or `minimal`), a database (`none`, `drizzle`, or `prisma`), and Tailwind CSS:
+
+```bash
+npx goal create my-app --template notes --db drizzle --tailwind
+npx goal create --list    # list templates and options
+```
+
+Or add goal.js to an existing folder:
 
 ```bash
 mkdir my-app && cd my-app
@@ -126,6 +140,7 @@ the page, with the file, line and column, until you fix it.
 ## Commands
 
 ```bash
+goal create <app>   # scaffold a new app (--template, --db drizzle|prisma, --tailwind)
 goal dev <app>      # build, serve with error details, update open pages when a file changes (--port 5648)
 goal build <app>    # compile into <app>/dist; prints the routes and each chunk's size
 goal start <app>    # serve a built app (--port 5648)
@@ -164,8 +179,8 @@ per request. The body may use `await`.
 - Path parameters are plain variables (`id`, `post`), as strings. They're constants: give a new value
   a name of its own (`const n = Number(id)`).
 - `request` has `method`, `path`, `url`, `params`, `query`, `headers`, `cookies`, `form` (a form's
-  fields), `files` (a form's files), `json` (a JSON body) and `signal`, an AbortSignal that's aborted
-  when the client goes away.
+  fields), `files` (a form's files), `json` (a JSON body), `text` (the body as UTF-8 text), `body`
+  (the body as a Buffer) and `signal`, an AbortSignal that's aborted when the client goes away.
 - `cookie(name, value, options)` sets a cookie.
 
 ## What a route returns
@@ -248,21 +263,28 @@ one `before`.
 
 ## API routes
 
-A group written `group /path api` answers other programs: a mobile app, another server, a webhook,
-or a page on another site. Its routes, and those of the groups inside it, work differently:
+A group written `group /path api`, or a single route written `route METHOD /path api`, answers other
+programs: a mobile app, another server, a webhook, or a page on another site. Its routes, and those
+of the groups inside it, work differently:
 
+- **Direct JSON returns.** Returning any plain value (`return { ok: true }`, an array, string,
+  number, boolean or `null`) answers `200` as JSON automatically; `json(value, status, headers)`
+  sets another status or headers, and returning nothing still answers `204`.
 - **No CSRF check.** Cookies are neither read nor set (`request.cookies` is empty and `cookie()`
   throws), so a request from another site carries nothing it could misuse. Check a token from a
-  header, such as `Authorization`, in `before`.
-- **Any body.** JSON still arrives in `request.json`, and every body is in `request.body` as bytes
-  (a Buffer), say to check a webhook's signature.
+  header, such as `Authorization`, in `before` or with `#strict` `headers:` validation.
+- **Any body.** `application/json` and `application/*+json` arrive in `request.json`, text is read
+  lazily via `request.text`, and raw bytes are in `request.body` (a Buffer), say to check a
+  webhook's signature.
 - **Errors as JSON**, like `{ "error": "Not found" }`, `notFound()` included, and a request under
   the group's path that no route takes, or whose typed parameter doesn't match.
 - **Other sites' pages may read the answers only when allowed**, with *config* `cors` in
-  `goal.config.js`: a list of origins, or `'*'` for any. Preflight `OPTIONS` requests are answered
-  for you.
+  `goal.config.js`: a list of origins, or `'*'` for any (including 404/error responses and setting
+  `Cross-Origin-Resource-Policy: cross-origin`). Preflight `OPTIONS` requests are answered for you.
 
 ```jsx
+route GET /health api { return { ok: true }; }
+
 group /api/v1 api {
   before {
     const user = await userFromToken(request.headers.authorization);
@@ -270,7 +292,7 @@ group /api/v1 api {
     request.user = user;
   }
 
-  route GET /notes { return json(await notes(request.user)); }
+  route GET /notes { return await notes(request.user); }
   route POST /notes { return json(await addNote(request.user, request.json), 201); }
 }
 ```
@@ -278,6 +300,18 @@ group /api/v1 api {
 ```js
 // goal.config.js
 export default { cors: ['https://app.example.com'] };
+```
+
+### API docs and OpenAPI
+
+When an app has `api` routes, `goal dev` serves an OpenAPI 3.1 spec at `/_docs/openapi.json` and
+an interactive API explorer at `/_docs`, built from the routes, path parameters and `#strict`
+input types (`json`, `query`, `form` and `headers`). In production it stays off until `goal.config.js`
+enables *config* `apiDocs` (`true`, `false` to disable in dev too, or `{ path, spec, title, version }`):
+
+```js
+// goal.config.js
+export default { apiDocs: { path: '/docs', spec: '/openapi.json', title: 'Notes API', version: '1.0.0' } };
 ```
 
 ## Tenants
@@ -317,27 +351,28 @@ function calls go under `/acme` too. Links and form actions are yours to write:
 
 ## Typed input
 
-In a [`#strict`](https://goallabs.github.io/goal/types) file, a route can name the types of its `json`, `query` and `form` in
-parentheses after its path. A request whose input doesn't fit is answered 400 and never reaches the
-route, and inside it `request.json`, `request.query` and `request.form` have those types:
+In a [`#strict`](https://goallabs.github.io/goal/types) file, a route can name the types of its `json`, `query`, `form` and `headers`
+in parentheses after its path. A request whose input doesn't fit is answered 400 and never reaches
+the route, and inside it `request.json`, `request.query`, `request.form` and `request.headers` have
+those types:
 
 ```jsx
 #strict
 type NewNote = { title: string, tags?: string[] };
 
 group /api api {
-  route POST /notes (json: NewNote) {
+  route POST /notes (json: NewNote, headers: { authorization: string }) {
     return json(await addNote(request.json), 201);
   }
   route GET /notes (query: { page?: number, q?: string }) {
-    return json(await notes(request.query.page ?? 1, request.query.q));
+    return await notes(request.query.page ?? 1, request.query.q);
   }
 }
 ```
 
-- A query and a form arrive as text, so their type is an object whose fields are `string`, `number` or
-  `boolean`. Text that reads as one is converted first: `?page=2` gives `2`, and `true`, `false` and a
-  checkbox's `on` give booleans.
+- Query, form and header values arrive as text, so their type is an object whose fields are
+  `string`, `number` or `boolean`. Text that reads as one is converted first: `?page=2` gives `2`,
+  and `true`, `false` and a checkbox's `on` give booleans.
 - The 400 names what's wrong, by field and never by value, up to ten things:
   `{ "error": "Bad request", "problems": ["json.title: missing"] }` in an [API group](#api-routes), and
   the same list on the error page elsewhere.
@@ -859,6 +894,8 @@ only while rendering on the server never reach the page.
 - Static files are served only from `public/` and the chunks folder.
 - Error details (the stack) are shown only in `goal dev`. Otherwise the page is a plain error page, and
   the error is logged.
+- Interactive API docs (`/_docs` and `/_docs/openapi.json`) run automatically in `goal dev` when an
+  app has `api` routes, and stay off in production unless *config* `apiDocs` enables them.
 
 ## Errors
 

@@ -488,6 +488,8 @@ describe('cli', () => {
       process.chdir(cwd);
     }
     expect(await main([], (m) => log.push(m))).toBe(1);
-    expect(log.at(-1)).toBe('usage: goal build|start|dev|check [app folder] [--port 5648]\n       goal add [tool] [app folder]');
+    expect(log.at(-1)).toBe(
+      'usage: goal build|start|dev|check [app folder] [--port 5648]\n       goal add [tool] [app folder]\n       goal create [app folder] [--template starter|notes|api|minimal] [--db none|drizzle|prisma] [--tailwind]',
+    );
   });
 });

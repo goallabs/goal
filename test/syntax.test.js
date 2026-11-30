@@ -30,11 +30,12 @@ describe('if/else in markup', () => {
 
 describe('routes', () => {
   it('become async functions, and are listed', () => {
-    const d = desugar('route GET / {\n  return 1;\n}\nroute DELETE /users/{id}/posts/{post} { await x; }\nroute = 2;', 'a.goal');
-    expect(d.code).toBe('async function _$r0(request, _$x) {\n  return 1;\n}\nasync function _$r1(request, _$x) { await x; }\nroute = 2;');
+    const d = desugar('route GET / {\n  return 1;\n}\nroute DELETE /users/{id}/posts/{post} { await x; }\nroute POST /hook api {}\nroute = 2;', 'a.goal');
+    expect(d.code).toBe('async function _$r0(request, _$x) {\n  return 1;\n}\nasync function _$r1(request, _$x) { await x; }\nasync function _$r2(request, _$x) {}\nroute = 2;');
     expect(d.routes).toEqual([
       { method: 'GET', path: '/', params: [], types: {}, name: '_$r0' },
       { method: 'DELETE', path: '/users/{id}/posts/{post}', params: ['id', 'post'], types: {}, name: '_$r1' },
+      { method: 'POST', path: '/hook', params: [], types: {}, name: '_$r2', api: '/hook' },
     ]);
   });
 

@@ -17,7 +17,7 @@ import { Parser, tokTypes as tt } from 'acorn';
 import jsx from 'acorn-jsx';
 
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-const INPUTS = ['json', 'query', 'form'];
+const INPUTS = ['json', 'query', 'form', 'headers'];
 const SERVER = /^server[ \t]+function[ \t]+([A-Za-z_$][\w$]*)/;
 const SEGMENT = /^(?:[A-Za-z0-9\-._~]+|\{[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*:[ \t]*(?:string|number))?\})$/;
 const STRICT = /^\s*#strict[ \t]*(?=\r?\n|$)/;
@@ -226,15 +226,16 @@ export function desugar(source, file) {
 
     goalRoute(group = TOP) {
       const start = this.start;
-      const m = /^route[ \t]+(\S+)[ \t]+((?:\{[^}\n]*\}|[^\s{])+)[ \t]+([{(])/.exec(this.input.slice(start));
+      const m = /^route[ \t]+(\S+)[ \t]+((?:\{[^}\n]*\}|[^\s{])+)[ \t]+(?:(api)[ \t]*)?([{(])/.exec(this.input.slice(start));
       if (!m) fail(start, 'write a route as: route GET /path { ... }');
-      const [head, method, path] = m;
+      const [head, method, path, standaloneApi, delim] = m;
       if (!METHODS.includes(method)) fail(start, `unknown method ${method}; use ${METHODS.join(', ')}`);
       const p = this.goalPath(start, path, group);
       const name = `_$r${routes.length}`;
-      const input = m[3] === '(' ? this.goalInput(start, start + head.length - 1) : null;
+      const input = delim === '(' ? this.goalInput(start, start + head.length - 1) : null;
       const length = input ? this.start + 1 - start : head.length;
-      routes.push({ method, ...p, name, ...(group.api ? { api: group.api } : {}), ...(group.before.length ? { before: group.before } : {}), ...(input ? { input, at: start } : {}) });
+      const api = group.api || (standaloneApi && p.path);
+      routes.push({ method, ...p, name, ...(api ? { api } : {}), ...(group.before.length ? { before: group.before } : {}), ...(input ? { input, at: start } : {}) });
       return this.goalHandler(start, length, name, 'GoalRoute');
     }
 
