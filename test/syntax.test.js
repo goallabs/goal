@@ -109,4 +109,19 @@ describe('style blocks', () => {
     expect(error('style {\n  a { b: c;\n')).toBe('a.goal:1:7: this style block has no closing }');
     expect(error('style { a { b: c } /* } ')).toBe('a.goal:1:7: this style block has no closing }');
   });
+
+  it('builds code frames on GoalError', () => {
+    try {
+      desugar('const ok = 1;\nroute GET / { var x = 1; }\nconst after = 2;', 'a.goal');
+    } catch (e) {
+      expect(e).toBeInstanceOf(GoalError);
+    }
+    const plain = new GoalError('plain', 'a.goal', 1, 1);
+    expect(plain.format()).toBe('a.goal:1:1: plain');
+    try {
+      desugar('const a = 1;\nconst b = ;\nconst c = 3;', 'a.goal');
+    } catch (e) {
+      expect(e.format()).toContain('  1 | const a = 1;\n> 2 | const b = ;\n    |           ^\n  3 | const c = 3;');
+    }
+  });
 });

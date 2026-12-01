@@ -144,7 +144,7 @@ export function goal({ config = {} } = {}) {
             routes = (await Promise.all(all.map((f) => server.ssrLoadModule(`/${f}`)))).flatMap((m) => m._$routes ?? []);
           } catch (e) {
             res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-            return res.end(e.message); // a compile error: the page shows it over itself (hmr.js)
+            return res.end(e.format?.() ?? e.message); // a compile error: the page shows it over itself (hmr.js)
           }
           const css = all.filter((f) => sheets.get(f)).map((f) => [f, sheets.get(f)]);
           if (req.url.split('?')[0] === '/_goal/style.css') {

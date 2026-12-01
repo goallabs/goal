@@ -150,8 +150,8 @@ async function* messages(source) {
   for await (const v of source) yield `data: ${JSON.stringify(v ?? null)}\n\n`;
 }
 
-const errorPage = (title, items = []) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1>${items.length ? `<ul>${items.map((x) => `<li>${_$e(x)}</li>`).join('')}</ul>` : ''}</body></html>`;
+const errorPage = (title, items = [], hint = '') =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a"><main style="max-width:36rem;margin:4rem auto;padding:1.5rem 1.75rem;border:1px solid #e2e8f0;border-radius:.75rem;background:#fff"><h1>${title}</h1>${items.length ? `<ul>${items.map((x) => `<li>${_$e(x)}</li>`).join('')}</ul>` : ''}${hint ? `<p style="color:#475569;margin:.75rem 0 0">${_$e(hint)}</p>` : ''}</main></body></html>`;
 
 /**
  * A route's typed input (see types.js), checked: a query's or a form's text is converted first, in
@@ -377,7 +377,7 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
       res.writeHead(status, { ...headers, ...(type ? { 'content-type': type } : {}), ...(set.length ? { 'set-cookie': set } : {}), ...norm });
       if (!open) res.end(req.method === 'HEAD' ? undefined : body);
     };
-    const fail = (status, title) => (api ? send(status, JSON_TYPE, JSON.stringify({ error: title })) : send(status, HTML, errorPage(title)));
+    const fail = (status, title, hint) => (api ? send(status, JSON_TYPE, JSON.stringify({ error: title })) : send(status, HTML, errorPage(title, [], hint)));
     // request.signal is aborted when the client goes away, so a stream or a slow call can stop
     const gone = new AbortController();
     res.on('close', () => gone.abort());
@@ -498,10 +498,11 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
             } catch {
               return fail(400, 'Bad request');
             }
-          } else if (!api) return fail(415, 'Unsupported media type'); // an api route reads any body from request.body
+          } else if (!api) return fail(415, 'Unsupported media type', 'Send JSON with Content-Type: application/json, or a form.'); // an api route reads any body from request.body
         }
         if (!api) {
-          if (config.csrf !== false && !sameSite(req, cookies.goal_csrf, form._csrf ?? req.headers['x-csrf-token'], { tls, trustProxy: config.trustProxy })) return fail(403, 'Forbidden');
+          if (config.csrf !== false && !sameSite(req, cookies.goal_csrf, form._csrf ?? req.headers['x-csrf-token'], { tls, trustProxy: config.trustProxy }))
+            return fail(403, 'Forbidden', 'CSRF check failed: reload the page or send x-csrf-token.');
           const override = String(form._method ?? '').toUpperCase();
           if (method === 'POST' && OVERRIDES.has(override)) m = match(sorted, (method = override), segs);
           delete form._csrf;
@@ -572,7 +573,10 @@ export function createApp(routes, { dev = false, staticDirs = [], config = {}, l
     } catch (e) {
       if (e.status === 413) return fail(413, 'Too large');
       report(e);
-      return dev ? send(500, 'text/plain; charset=utf-8', String(e.stack)) : fail(500, 'Something went wrong');
+      if (!dev) return fail(500, 'Something went wrong');
+      return api
+        ? send(500, JSON_TYPE, JSON.stringify({ error: e.message || 'Something went wrong', stack: String(e.stack).split('\n') }))
+        : send(500, 'text/plain; charset=utf-8', String(e.stack));
     }
   }
 }

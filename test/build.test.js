@@ -317,7 +317,11 @@ describe('dev', () => {
 
     writeFileSync(join(dir, 'app.goal'), 'route GET / { var a = 1; return <p/>; }');
     await expect.poll(() => log.at(-1), { timeout: 5000 }).toContain('state (var) belongs in a component');
-  });
+
+    writeFileSync(join(dir, 'app.goal'), 'route GET / { return <p/>; }');
+    writeFileSync(join(dir, 'dup.goal'), 'route GET / { return <p/>; }');
+    await expect.poll(() => log.at(-1), { timeout: 5000 }).toContain('route GET / is already in');
+  }, 15000);
 
   it('builds once at a time, and the changes made during a build go in the next', async () => {
     // A file slow enough to compile that the next change comes in while it builds
@@ -460,6 +464,8 @@ describe('cli', () => {
     const dir = app({ 'A.goal': 'function A() { return 1; }' });
     expect(await main(['build', dir], (m) => log.push(m))).toBe(1);
     expect(log[0]).toContain('A.goal:1:16: a component ends with');
+    expect(log[0]).toContain('> 1 | function A() { return 1; }');
+    expect(await main(['build', join(dir, 'missing')], (m) => log.push(m))).toBe(1);
   });
 
   it('starts, and runs dev mode, on a port', async () => {

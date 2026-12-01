@@ -52,7 +52,7 @@ export async function main(argv, log = console.log, opts = {}) {
       await create(app, { ...createOpts, log, ...opts });
       return 0;
     } catch (e) {
-      log(e.message);
+      log(e.format?.() ?? e.message);
       return 1;
     }
   }
@@ -61,7 +61,7 @@ export async function main(argv, log = console.log, opts = {}) {
       await add(app, tool, { log, ...opts });
       return 0;
     } catch (e) {
-      log(e.message);
+      log(e.format?.() ?? e.message);
       return 1;
     }
   }
@@ -74,7 +74,7 @@ export async function main(argv, log = console.log, opts = {}) {
       log(`loader  ${r.loader} B gzipped, inline`);
       return 0;
     } catch (e) {
-      log(e.message);
+      log(e.format?.() ?? e.message);
       return 1;
     }
   }

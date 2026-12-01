@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 
 import { join, basename, resolve, dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { add, sh } from './add.js';
+import { near } from './syntax.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -319,7 +320,8 @@ function pickChoice(raw, choices, kind) {
     if (item) return item;
   }
   if (choices.includes(raw)) return raw;
-  throw new Error(`Unknown ${kind}: ${raw}. Choose one of: ${choices.join(', ')}`);
+  const guess = near(raw, choices);
+  throw new Error(`Unknown ${kind}: ${raw}${guess ? ` (did you mean ${guess}?)` : ''}. Choose one of: ${choices.join(', ')}`);
 }
 
 async function promptChoice(ask, label, entries, fallback, kind) {

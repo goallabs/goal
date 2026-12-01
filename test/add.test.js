@@ -95,6 +95,7 @@ describe('goal add', () => {
 
   it("refuses a tool it has no recipe for", async () => {
     await expect(run(app(), 'nothing')).rejects.toThrow('goal add has no recipe for nothing; it has echo, tool. To add one, see');
+    await expect(run(app(), 'tooll')).rejects.toThrow('goal add has no recipe for tooll (did you mean tool?);');
   });
 
   it('sets a tool up in a new app: installs, writes files and lines, scripts, goal.config.js, runs, says what next', async () => {

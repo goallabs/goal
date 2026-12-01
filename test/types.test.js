@@ -99,6 +99,7 @@ describe('checking a #strict file', () => {
     // imports and declared names
     ['import { B } from "./B.goal";\nexport function A() { return <div><B /></div>; }', "./B.goal isn't #strict: a #strict file can import only #strict .goal files"],
     ['export function A({ n }: { n: Nte }) { return <b>{n}</b>; }', 'no type is named Nte'],
+    ['export function A({ n }: { n: strng }) { return <b>{n}</b>; }', 'no type is named strng; did you mean string?'],
     ['function f(): Missing[] { return []; }', 'no type is named Missing'],
   ])('%s', (src, message) => {
     expect(errorOf(src)).toBe(message);

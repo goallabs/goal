@@ -39,19 +39,53 @@ function cssEnd(s, i) {
 }
 
 export class GoalError extends Error {
-  constructor(message, file, line, column) {
+  constructor(message, file, line, column, frame = '') {
     super(`${file}:${line}:${column}: ${message}`);
     this.name = 'GoalError';
     this.file = file;
     this.line = line;
     this.column = column;
+    this.frame = frame;
   }
+
+  format() {
+    return this.frame ? `${this.message}\n${this.frame}` : this.message;
+  }
+}
+
+/** Source snippet around `line:column` with a caret pointing at the column. */
+export function codeFrame(source, line, column) {
+  const lines = source.split(/\r?\n/);
+  const width = String(Math.min(lines.length, line + 1)).length;
+  const pad = (n) => String(n).padStart(width);
+  const out = [];
+  if (line > 1) out.push(`  ${pad(line - 1)} | ${lines[line - 2]}`);
+  out.push(`> ${pad(line)} | ${lines[line - 1]}`);
+  out.push(`  ${' '.repeat(width)} | ${' '.repeat(Math.max(0, column - 1))}^`);
+  if (line < lines.length) out.push(`  ${pad(line + 1)} | ${lines[line]}`);
+  return out.join('\n');
+}
+
+/** Closest match within edit distance 2, or undefined. */
+export function near(word, words) {
+  const dist = (a, b) => {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+      row = next;
+    }
+    return row.at(-1);
+  };
+  return words.find((w) => w !== word && w.length > 2 && dist(word, w) <= 2);
 }
 
 /** A GoalError at an offset in the source. */
 export function errorAt(source, file, pos, message) {
   const before = source.slice(0, pos).split('\n');
-  return new GoalError(message, file, before.length, before.at(-1).length + 1);
+  const line = before.length;
+  const column = before.at(-1).length + 1;
+  return new GoalError(message, file, line, column, codeFrame(source, line, column));
 }
 
 const Base = Parser.extend(jsx());

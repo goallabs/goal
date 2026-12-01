@@ -290,8 +290,9 @@ export async function dev(app, { port = 5648, log = console.log } = {}) {
       tell({ type, version });
       if (type === 'update' && (r.css || r.styles)) tell({ type: 'css', version }); // the style blocks changed, or PostCSS made new CSS from the code, as Tailwind does
     } catch (e) {
-      log(e.message);
-      tell({ type: 'error', message: e.message });
+      const msg = e.format?.() ?? e.message;
+      log(msg);
+      tell({ type: 'error', message: msg });
     }
   };
   await rebuild();

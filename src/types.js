@@ -15,7 +15,7 @@
 import { parse } from '@babel/parser';
 import traverse from '@babel/traverse';
 import * as t from '@babel/types';
-import { desugar } from './syntax.js';
+import { desugar, near } from './syntax.js';
 
 const T = (k) => ({ k });
 const UNKNOWN = T('unknown');
@@ -78,7 +78,10 @@ export function check(ast, d, other, fail) {
     return x;
   };
   const known = (x, node) => {
-    if (x.k === 'ref' && !decls.has(x.name)) fail(`no type is named ${x.name}`, node);
+    if (x.k === 'ref' && !decls.has(x.name)) {
+      const guess = near(x.name, [...decls.keys(), 'string', 'number', 'boolean', 'unknown', 'Markup']);
+      fail(`no type is named ${x.name}${guess ? `; did you mean ${guess}?` : ''}`, node);
+    }
     for (const y of [...(x.of ? [x.of].flat() : []), ...Object.values(x.fields ?? {}).map((f) => f.type), ...(x.params ?? []).map((p) => p.type), ...(x.returns ? [x.returns] : [])])
       known(y, node);
   };
@@ -329,7 +332,6 @@ export function check(ast, d, other, fail) {
   const sure = (s, to, message, node) => {
     if (!fits(s, to)) fail(message, node);
   };
-  const near = (word, words) => words.find((w) => w !== word && w.length > 2 && distance(word, w) <= 2);
 
   // What each part of the file does with these types.
   traverse(ast, {
@@ -444,17 +446,6 @@ export function check(ast, d, other, fail) {
     if (x.k === 'union') return x.of.map(unrenderable).find(Boolean);
     return null;
   }
-}
-
-/** How far apart two words are: edits to turn one into the other. */
-function distance(a, b) {
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next.push(Math.min(row.at(j) + 1, next.at(j - 1) + 1, row.at(j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    row = next;
-  }
-  return row.at(-1);
 }
 
 /**

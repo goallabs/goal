@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from '@babel/parser';
+import { near } from './syntax.js';
 
 const RECIPES = join(dirname(fileURLToPath(import.meta.url)), '..', 'recipes');
 const HELP = 'https://github.com/goallabs/goal/tree/main/recipes';
@@ -111,7 +112,10 @@ export async function add(app, spec, { log = console.log, run = sh, dir } = {}) 
   const at = spec.lastIndexOf('@');
   const [name, version] = at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec];
   const recipe = all.find((r) => r.name === name || r.package === name || r.aliases?.includes(name));
-  if (!recipe) throw new Error(`goal add has no recipe for ${name}; it has ${all.map((r) => r.name).join(', ')}. To add one, see ${HELP}`);
+  if (!recipe) {
+    const guess = near(name, all.map((r) => r.name));
+    throw new Error(`goal add has no recipe for ${name}${guess ? ` (did you mean ${guess}?)` : ''}; it has ${all.map((r) => r.name).join(', ')}. To add one, see ${HELP}`);
+  }
 
   const pkgFile = join(app, 'package.json');
   const read = () => (existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : { private: true });

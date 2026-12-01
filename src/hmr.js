@@ -25,7 +25,9 @@ export function hmr(d, w, connect = (url) => new w.EventSource(url)) {
       whiteSpace: 'pre-wrap',
       background: '#1b1b1f',
       color: '#ffb4ab',
-      font: '14px/1.5 ui-monospace, Menlo, monospace',
+      borderTop: '4px solid #ef4444',
+      tabSize: '2',
+      font: '14px/1.6 ui-monospace, Menlo, monospace',
     });
     d.body.append(box);
   };

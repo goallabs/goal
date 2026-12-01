@@ -1,5 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="goal.js">
-  <rect width="64" height="64" rx="15" fill="#1f9e78"/>
-  <circle cx="32" cy="32" r="19.5" fill="none" stroke="#fff" stroke-width="5.5"/>
-  <circle cx="32" cy="32" r="8.5" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="goal.js">
+  <defs>
+    <!-- Soft ground contact shadow -->
+    <radialGradient id="floor" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#04122e" stop-opacity="0.32"/>
+      <stop offset="60%" stop-color="#04122e" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#04122e" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Light green to vibrant blue 3D front face gradient -->
+    <linearGradient id="svelteRed" x1="12%" y1="6%" x2="88%" y2="94%">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="35%" stop-color="#2dd4bf"/>
+      <stop offset="72%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+
+    <!-- Crisp 3D extruded dark teal-navy side wall -->
+    <linearGradient id="redDepth" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="55%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#0c2461"/>
+    </linearGradient>
+
+    <!-- Deep white porcelain enamel floor inside carved G trench -->
+    <linearGradient id="sunkenWhite" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#d8e3ef"/>
+      <stop offset="50%" stop-color="#f3f7fb"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <!-- 3D deep carved teal-blue inner tunnel wall -->
+    <linearGradient id="trenchWall" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="55%" stop-color="#075985"/>
+      <stop offset="100%" stop-color="#0a1d4e"/>
+    </linearGradient>
+
+    <!-- Subtle top-left rim highlight -->
+    <linearGradient id="edgeHi" x1="15%" y1="0%" x2="75%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <rect id="shell" x="-41" y="-49" width="82" height="98" rx="41"/>
+    <path id="gPath" d="M 17 -25 A 24 24 0 0 0 -24 -8 L -24 8 A 24 24 0 0 0 24 8 L 24 1.5 L 3 1.5"/>
+
+    <!-- Clip strictly to the front opening of the carved G groove -->
+    <mask id="gRecessMask" maskUnits="userSpaceOnUse" x="-42" y="-50" width="84" height="100">
+      <rect x="-42" y="-50" width="84" height="100" fill="#000000"/>
+      <use href="#gPath" fill="none" stroke="#ffffff" stroke-width="13.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+
+    <!-- Solid 3D carved inner crimson trench wall overhanging the deep white floor -->
+    <mask id="gInnerWallMask" maskUnits="userSpaceOnUse" x="-42" y="-50" width="84" height="100">
+      <rect x="-42" y="-50" width="84" height="100" fill="#ffffff"/>
+      <use href="#gPath" transform="translate(2.0 3.1)" fill="none" stroke="#000000" stroke-width="13.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+
+    <!-- Deeper soft ambient cast shadow falling across the sunken white enamel -->
+    <mask id="gDeepShadowMask" maskUnits="userSpaceOnUse" x="-42" y="-50" width="84" height="100">
+      <rect x="-42" y="-50" width="84" height="100" fill="#ffffff"/>
+      <use href="#gPath" transform="translate(3.2 4.5)" fill="none" stroke="#000000" stroke-width="13.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+
+    <filter id="cavityBlur" x="-42" y="-50" width="84" height="100" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="1.1"/>
+    </filter>
+  </defs>
+
+  <!-- Subtle ground contact shadow beneath tilted emblem -->
+  <ellipse cx="66" cy="118" rx="33" ry="5.5" fill="url(#floor)"/>
+
+  <!-- Smooth 3D extruded dark-crimson side wall (0.25px/0.43px steps for silky silhouette) -->
+  <g fill="url(#redDepth)">
+    <use href="#shell" transform="translate(65.5 65.0) rotate(-17)"/>
+    <use href="#shell" transform="translate(65.25 64.57) rotate(-17)"/>
+    <use href="#shell" transform="translate(65.0 64.14) rotate(-17)"/>
+    <use href="#shell" transform="translate(64.75 63.71) rotate(-17)"/>
+    <use href="#shell" transform="translate(64.5 63.28) rotate(-17)"/>
+    <use href="#shell" transform="translate(64.25 62.85) rotate(-17)"/>
+    <use href="#shell" transform="translate(64.0 62.42) rotate(-17)"/>
+    <use href="#shell" transform="translate(63.75 61.99) rotate(-17)"/>
+    <use href="#shell" transform="translate(63.5 61.56) rotate(-17)"/>
+    <use href="#shell" transform="translate(63.25 61.13) rotate(-17)"/>
+    <use href="#shell" transform="translate(63.0 60.7) rotate(-17)"/>
+    <use href="#shell" transform="translate(62.75 60.27) rotate(-17)"/>
+    <use href="#shell" transform="translate(62.5 59.84) rotate(-17)"/>
+    <use href="#shell" transform="translate(62.25 59.41) rotate(-17)"/>
+  </g>
+
+  <!-- Crisp front face -->
+  <g transform="translate(62 59) rotate(-17)">
+    <rect x="-41" y="-49" width="82" height="98" rx="41" fill="url(#svelteRed)"/>
+    <rect x="-40.2" y="-48.2" width="80.4" height="96.4" rx="40.2" fill="none" stroke="url(#edgeHi)" stroke-width="1.4"/>
+
+    <!-- Subtle outer bottom-right lip catchlight where face rises around the sunken G -->
+    <use href="#gPath" transform="translate(0.6 1.0)"
+         fill="none" stroke="#99f6e4" stroke-opacity="0.4" stroke-width="14.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Deep carved G trench filled with recessed white enamel + overhanging 3D inner wall -->
+    <g mask="url(#gRecessMask)">
+      <rect x="-42" y="-50" width="84" height="100" fill="url(#sunkenWhite)"/>
+      <rect x="-42" y="-50" width="84" height="100" fill="#081c44" opacity="0.32" mask="url(#gDeepShadowMask)" filter="url(#cavityBlur)"/>
+      <rect x="-42" y="-50" width="84" height="100" fill="url(#trenchWall)" mask="url(#gInnerWallMask)"/>
+    </g>
+  </g>
 </svg>

@@ -91,6 +91,8 @@ group /api api {
   route GET /gone { return notFound(); }
   route GET /n/{id: number} { return json(id); }
   route GET /crumb { cookie('a', 'b'); return json(1); }
+  route GET /boom { throw new Error('boom'); }
+  route GET /blank { throw new Error(''); }
   group /teams/{team} {
     before { if (team === 'closed') return json({ error: 'closed' }, 403); request.order = [request.user, team]; }
     route GET /who { return json(request.order); }
@@ -157,6 +159,16 @@ describe('route groups: requests', () => {
     expect([wrong.status, wrong.headers.get('allow'), await wrong.json()]).toEqual([405, 'GET', { error: 'Method not allowed' }]);
     const crumb = await fetch(url + '/api/crumb', { headers: auth });
     expect([crumb.status, await crumb.json()]).toEqual([500, { error: 'Something went wrong' }]);
+    const { server } = await load(app);
+    const devServer = createServer(createApp(server._$routes, { dev: true, log: () => {} }));
+    servers.push(devServer);
+    await new Promise((ok) => devServer.listen(0, ok));
+    const devUrl = `http://localhost:${devServer.address().port}`;
+    const devBoom = await fetch(devUrl + '/api/boom', { headers: auth });
+    expect(devBoom.status).toBe(500);
+    expect(await devBoom.json()).toMatchObject({ error: 'boom', stack: expect.any(Array) });
+    const devBlank = await fetch(devUrl + '/api/blank', { headers: auth });
+    expect(await devBlank.json()).toMatchObject({ error: 'Something went wrong' });
     expect((await fetch(url + '/admin', { method: 'DELETE' })).headers.get('content-type')).toBe('text/html; charset=utf-8');
     const limited = await start({ rateLimit: { max: 0 } });
     const many = await fetch(limited + '/api/notes', { method: 'POST', headers: auth });

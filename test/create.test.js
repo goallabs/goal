@@ -145,6 +145,7 @@ describe('goal create', () => {
 
     await expect(create(empty, { install: false, yes: true, log: () => {} })).rejects.toThrow("already exists and isn't empty");
     await expect(create(nextDir(), { template: 'unknown', install: false, log: () => {} })).rejects.toThrow('Unknown template: unknown');
+    await expect(create(nextDir(), { template: 'notess', install: false, log: () => {} })).rejects.toThrow('Unknown template: notess (did you mean notes?)');
     await expect(create(nextDir(), { db: 'mongo', install: false, log: () => {} })).rejects.toThrow('Unknown database: mongo');
     await expect(create(nextDir(), { install: false, log: () => {}, ask: async () => '99' })).rejects.toThrow('Unknown template: 99');
   });
