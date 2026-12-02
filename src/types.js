@@ -51,6 +51,47 @@ const union = (of) => {
   return flat.length === 1 ? flat[0] : { k: 'union', of: flat };
 };
 
+/** Removes null/undefined/void (and falsy literals when `falsy` is set) from a type. */
+const strip = (x, falsy, resolve) => {
+  const r = resolve(x);
+  if (r.k === 'null' || r.k === 'undefined' || r.k === 'void' || (falsy && r.k === 'lit' && !r.v)) return [];
+  if (r.k === 'union') return r.of.flatMap((y) => strip(y, falsy, resolve));
+  return [x];
+};
+
+const falsyOf = (x, resolve) => {
+  const r = resolve(x);
+  if (r.k === 'object' || r.k === 'array' || r.k === 'fn' || (r.k === 'lit' && r.v)) return [];
+  if (r.k === 'union') return r.of.flatMap((y) => falsyOf(y, resolve));
+  return [x];
+};
+
+const exprKey = (n) => {
+  if (t.isIdentifier(n)) return n.name;
+  if (t.isMemberExpression(n) && !n.computed) {
+    const base = exprKey(n.object);
+    return base && `${base}.${n.property.name}`;
+  }
+  return null;
+};
+
+const nullish = (n) => t.isNullLiteral(n) || t.isIdentifier(n, { name: 'undefined' });
+
+const narrows = (test, truthy, out = new Set()) => {
+  if (truthy && exprKey(test)) out.add(exprKey(test));
+  else if (t.isUnaryExpression(test, { operator: '!' })) narrows(test.argument, !truthy, out);
+  else if (t.isLogicalExpression(test, { operator: truthy ? '&&' : '||' })) {
+    narrows(test.left, truthy, out);
+    narrows(test.right, truthy, out);
+  } else if (t.isBinaryExpression(test) && (test.operator === (truthy ? '!==' : '===') || test.operator === (truthy ? '!=' : '=='))) {
+    const k = nullish(test.left) ? exprKey(test.right) : nullish(test.right) ? exprKey(test.left) : null;
+    if (k) out.add(k);
+  }
+  return out;
+};
+
+const exits = (s) => t.isReturnStatement(s) || t.isThrowStatement(s) || (t.isBlockStatement(s) && s.body.some(exits));
+
 /**
  * A literal's own type: what a var it starts takes (var n = 0 is a number, not just 0), inside objects
  * and lists too. Until then they keep their literals, so { day: 'mon' } fits { day: 'mon' | 'sun' }.
@@ -240,6 +281,35 @@ export function check(ast, d, other, fail) {
   }
 
   /** The type of an expression, as far as it can be worked out: unknown otherwise. */
+  function narrow(p, x) {
+    const k = exprKey(p.node);
+    if (!k) return x;
+    let guardAt = -1;
+    let cur = p;
+    while (cur.parentPath && !cur.parentPath.isFunction()) {
+      const par = cur.parentPath;
+      if (par.isConditionalExpression() && cur.node !== par.node.test && narrows(par.node.test, cur.node === par.node.consequent).has(k))
+        guardAt = par.node.test.end;
+      else if (par.isLogicalExpression() && cur.node === par.node.right && (par.node.operator === '&&' || par.node.operator === '||') && narrows(par.node.left, par.node.operator === '&&').has(k))
+        guardAt = par.node.left.end;
+      else if (par.isIfStatement() && cur.node !== par.node.test && narrows(par.node.test, cur.node === par.node.consequent).has(k))
+        guardAt = par.node.test.end;
+      else if (par.isBlockStatement() || par.isProgram()) {
+        for (const s of par.node.body) {
+          if (s === cur.node) break;
+          if (t.isIfStatement(s) && !s.alternate && exits(s.consequent) && narrows(s.test, false).has(k)) guardAt = s.test.end;
+        }
+      }
+      if (guardAt >= 0) break;
+      cur = par;
+    }
+    if (guardAt < 0) return x;
+    const b = p.scope.getBinding(k.split('.')[0]);
+    if (b?.constantViolations.some((v) => v.getFunctionParent()?.node === p.getFunctionParent()?.node && v.node.start > guardAt && v.node.start < p.node.start)) return x;
+    const kept = strip(x, false, resolve);
+    return kept.length ? union(kept) : x;
+  }
+
   function typeOf(p) {
     const n = p.node;
     if (p.isNumericLiteral() || p.isStringLiteral() || p.isBooleanLiteral()) return { k: 'lit', v: n.value };
@@ -249,7 +319,7 @@ export function check(ast, d, other, fail) {
     if (p.isIdentifier()) {
       if (n.name === 'undefined') return T('undefined');
       const b = p.scope.getBinding(n.name);
-      return b ? bindingType(b) : UNKNOWN;
+      return narrow(p, b ? bindingType(b) : UNKNOWN);
     }
     if (p.isArrayExpression()) return { k: 'array', of: n.elements.length ? union(p.get('elements').map(typeOf)) : T('never') };
     if (p.isObjectExpression()) {
@@ -260,7 +330,7 @@ export function check(ast, d, other, fail) {
       }
       return { k: 'object', fields };
     }
-    if (p.isMemberExpression()) return member(p);
+    if (p.isMemberExpression()) return narrow(p, member(p));
     if (p.isCallExpression()) return call(p);
     if (p.isBinaryExpression()) {
       if (n.operator === '+') {
@@ -271,7 +341,13 @@ export function check(ast, d, other, fail) {
       }
       return ['-', '*', '/', '%', '**', '|', '&', '^', '<<', '>>', '>>>'].includes(n.operator) ? T('number') : T('boolean');
     }
-    if (p.isLogicalExpression()) return union([typeOf(p.get('left')), typeOf(p.get('right'))]);
+    if (p.isLogicalExpression()) {
+      const l = typeOf(p.get('left'));
+      const r = typeOf(p.get('right'));
+      if (n.operator === '??') return union([...strip(l, false, resolve), r]);
+      if (n.operator === '||') return union([...strip(l, true, resolve), r]);
+      return union([...falsyOf(l, resolve), r]);
+    }
     if (p.isUnaryExpression()) return n.operator === '!' || n.operator === 'delete' ? T('boolean') : n.operator === 'typeof' ? T('string') : n.operator === 'void' ? T('undefined') : T('number');
     if (p.isUpdateExpression()) return T('number');
     if (p.isConditionalExpression()) return union([typeOf(p.get('consequent')), typeOf(p.get('alternate'))]);
@@ -364,7 +440,11 @@ export function check(ast, d, other, fail) {
       const args = p.get('arguments');
       const need = fn.params.filter((x) => !x.optional).length;
       if (args.length < need || args.length > fn.params.length) fail(`${name} takes ${need === fn.params.length ? need : `${need} to ${fn.params.length}`} argument${fn.params.length === 1 ? '' : 's'}, not ${args.length}`, p.node);
-      args.forEach((a, i) => sure(typeOf(a), fn.params.at(i).type, `${name} takes ${show(fn.params.at(i).type)}, not ${show(widen(typeOf(a)))}`, a.node));
+      args.forEach((a, i) => {
+        const param = fn.params.at(i);
+        const target = param.optional ? union([param.type, T('undefined')]) : param.type;
+        sure(typeOf(a), target, `${name} takes ${show(param.type)}, not ${show(widen(typeOf(a)))}`, a.node);
+      });
     },
     JSXExpressionContainer(p) {
       if (!p.parentPath.isJSXElement() && !p.parentPath.isJSXFragment()) return;
@@ -392,11 +472,13 @@ export function check(ast, d, other, fail) {
       for (const a of p.get('attributes')) {
         if (!a.isJSXAttribute()) return; // a spread: the compiler says it isn't supported
         const prop = a.node.name.name;
+        if (prop === 'key') continue;
         given.add(prop);
         if (!fields[prop]) fail(`${name} has no prop ${prop}${near(prop, Object.keys(fields)) ? `; did you mean ${near(prop, Object.keys(fields))}?` : ''}`, a.node);
         const v = a.get('value');
         const x = !v.node ? { k: 'lit', v: true } : v.isStringLiteral() ? { k: 'lit', v: v.node.value } : typeOf(v.get('expression'));
-        sure(x, fields[prop].type, `${name}'s ${prop} is ${show(fields[prop].type)}, not ${show(widen(x))}`, a.node);
+        const target = fields[prop].optional ? union([fields[prop].type, T('undefined')]) : fields[prop].type;
+        sure(x, target, `${name}'s ${prop} is ${show(fields[prop].type)}, not ${show(widen(x))}`, a.node);
       }
       const kids = p.parent.children.some((c) => !t.isJSXText(c) || c.value.trim());
       if (kids) {
@@ -453,11 +535,21 @@ export function check(ast, d, other, fail) {
  * (with the names they use resolved), and the type of each exported value: a component carries its
  * props as `props`, a server function its parameters and result.
  */
-export function exportsOf(source, file) {
+export function exportsOf(source, file, other) {
   const d = desugar(source, file);
   const info = { strict: d.strict, types: new Map(), values: new Map() };
   if (!d.strict) return info;
   const decls = new Map([...d.types.decls].map(([n, x]) => [n, x.type]));
+  const body = parse(d.code, { sourceType: 'module', plugins: ['jsx'] }).program.body;
+  for (const s of body) {
+    if (!t.isImportDeclaration(s) || !s.source.value.endsWith('.goal')) continue;
+    const imp = other?.(s.source.value);
+    if (!imp?.strict) continue;
+    for (const x of s.specifiers) {
+      const name = t.isImportSpecifier(x) ? x.imported.name : 'default';
+      if (imp.types.has(name)) decls.set(x.local.name, imp.types.get(name));
+    }
+  }
   const inline = (x, seen = new Set()) => {
     if (x.k === 'ref') return decls.has(x.name) && !seen.has(x.name) ? inline(decls.get(x.name), new Set([...seen, x.name])) : UNKNOWN;
     if (x.k === 'array') return { k: 'array', of: inline(x.of, seen) };
@@ -469,7 +561,7 @@ export function exportsOf(source, file) {
   for (const [n, x] of d.types.decls) if (x.exported) info.types.set(n, inline(x.type));
   const at = (pos) => d.types.at.get(d.map(pos));
   const server = new Set(d.serverFns.map((f) => f.name));
-  for (const s of parse(d.code, { sourceType: 'module', plugins: ['jsx'] }).program.body) {
+  for (const s of body) {
     const fn = s.declaration;
     if (!t.isExportNamedDeclaration(s) || !t.isFunctionDeclaration(fn)) continue;
     const name = fn.id.name;

@@ -498,4 +498,13 @@ describe('cli', () => {
       'usage: goal build|start|dev|check [app folder] [--port 5648]\n       goal add [tool] [app folder]\n       goal create [app folder] [--template starter|notes|api|minimal] [--db none|drizzle|prisma] [--tailwind]',
     );
   });
+
+  it('resolves cross-file #strict local type aliases and handles circular imports in check()', () => {
+    const dir = app({
+      'types.goal': '#strict\nexport type Note = { id: number, text: string };\n',
+      'Card.goal': "#strict\nimport { Note } from './types.goal';\nimport { Ping } from './app.goal';\ntype Wrap = { note: Note };\nexport function Card({ wrap }: { wrap: Wrap }) { return <p>{wrap.note.text}</p>; }\n",
+      'app.goal': "#strict\nimport { Note } from './types.goal';\nimport { Card } from './Card.goal';\nexport function Ping() { return <span />; }\nroute GET / { const n: Note = { id: 1, text: 'hi' }; return <Card wrap={{ note: n }} />; }\n",
+    });
+    expect(check(dir)).toEqual([]);
+  });
 });

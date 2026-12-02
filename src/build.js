@@ -94,14 +94,18 @@ function linker(app, all, sources = new Map(), seen = new Map()) {
   }
   const typed = new Map();
   const to = (rel, spec) => posix.join(posix.dirname(rel), spec);
+  const typesOf = (rel, loading = new Set()) => (spec) => {
+    const target = to(rel, spec);
+    if (!exported.has(target) || loading.has(target)) return null;
+    if (!typed.has(target)) {
+      loading.add(target);
+      typed.set(target, exportsOf(sources.get(target) ?? readFileSync(join(app, target), 'utf8'), target, typesOf(target, loading)));
+    }
+    return typed.get(target);
+  };
   return {
     serverFunctions: (rel) => (spec) => (exported.has(to(rel, spec)) ? { base: to(rel, spec).slice(0, -5), names: exported.get(to(rel, spec)) } : null),
-    typesOf: (rel) => (spec) => {
-      const target = to(rel, spec);
-      if (!exported.has(target)) return null;
-      if (!typed.has(target)) typed.set(target, exportsOf(readFileSync(join(app, target), 'utf8'), target));
-      return typed.get(target);
-    },
+    typesOf,
   };
 }
 

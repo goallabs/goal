@@ -176,4 +176,14 @@ describe('the Vite plugin', () => {
     expect((await fetch(url + '/boom')).status).toBe(500);
     expect(errors.join('\n')).toContain('Error: boom');
   });
+
+  it('resolves cross-file #strict type aliases and guards circular imports', async () => {
+    writeFileSync(join(dir, 'types.goal'), '#strict\nexport type Item = { name: string };\n');
+    writeFileSync(join(dir, 'Card.goal'), "#strict\nimport { Item } from './types.goal';\nimport { Top } from './entry.goal';\ntype Box = { item: Item };\nexport function Card({ box }: { box: Box }) { return <p>{box.item.name}</p>; }\n");
+    writeFileSync(join(dir, 'entry.goal'), "#strict\nimport { Item } from './types.goal';\nimport { Card } from './Card.goal';\nexport function Top() { return <b />; }\nroute GET /typed { const it: Item = { name: 'ok' }; return <Card box={{ item: it }} />; }\n");
+    plugin.handleHotUpdate({ file: join(dir, 'entry.goal'), server });
+    const res = await fetch(url + '/typed');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('ok');
+  });
 });

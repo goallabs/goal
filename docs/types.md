@@ -32,7 +32,7 @@ Types are written `name: Type`, in five places; everything else is worked out fr
 2. A `var` whose initial value doesn't say its type, like `[]` or `null`.
 3. A server function's parameters, and its result if you want it checked.
 4. A route's path parameters: `{id: number}` matches only a number, and the route gets it as one.
-5. `type` declarations, which `export` shares with other `.goal` files.
+5. `type` declarations, which `export` shares with other `.goal` files (imported with `import { Note } from './types.goal'`).
 
 | Type | Written |
 | --- | --- |

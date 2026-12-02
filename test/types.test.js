@@ -173,6 +173,65 @@ export function A({ notes, title, pick, opt }: { notes: Note[], title?: string, 
     expect(errorOf(W + "const o = { day: 'mon', n: [1] }; const a: Week = o;")).toBe('a is Week, not { day: string, n: number[] }');
     expect(errorOf("var o = { day: 'mon', n: [1] }; function f() { o = { day: 'sun', n: [2, 3] }; }")).toBe('ok');
   });
+
+  it('narrows nullish and falsy types with ??, ||, ternaries, && and if-guards, and allows key and optional props', () => {
+    expect(errorOf(`
+      type Res = { ok: boolean, error?: string, nested?: { name: string } | null };
+      export function Box({ error }: { error?: string | null }) { return <p>{error ?? ''}</p>; }
+      export function Row({ label }: { label: string }) { return <li>{label}</li>; }
+      function greet(name: string = 'guest') { return name; }
+      export function A({ res, items }: { res: Res | null, items: string[] }) {
+        const a: string = (res?.error ?? 'none') + (res?.error || 'none') + (false || 'x') + (true && 'y') + greet(res?.error);
+        const b: string = res ? (res.error ? res.error : 'ok') : 'no-res';
+        const c: string = !res?.error ? 'ok' : res.error;
+        const d: string = (res && res.nested && res.nested.name) || '';
+        const z: boolean | string = false && 'y';
+        let e = '';
+        if (res && res.error !== undefined) e = res.error;
+        return <div><Box error={res?.error} /><ul>{items.map((x) => <Row key={x} label={x} />)}</ul>{a}{b}{c}{d}{e}{String(z)}</div>;
+      }
+    `)).toBe('ok');
+
+    expect(errorOf(`
+      type Data = { title: string };
+      function get(): Data | null { return null; }
+      route GET / {
+        const d = get();
+        if (!d) { throw new Error('missing'); }
+        const t: string = d.title;
+        return <p>{t}</p>;
+      }
+    `)).toBe('ok');
+
+    expect(errorOf(`
+      type Auth = { ok: boolean, sid?: string };
+      function check(): Auth { return { ok: true, sid: '1' }; }
+      route GET /auth {
+        const res = check();
+        if (!res.ok || !res.sid || res.sid == null || null == res.sid) return <p>no</p>;
+        const s: string = res.sid;
+        return <p>{s}</p>;
+      }
+    `)).toBe('ok');
+
+    expect(errorOf(`
+      function f() {
+        let x: string | null = 'a';
+        if (x === null) return 'no';
+        x = null;
+        const s: string = x;
+        return s;
+      }
+    `)).toBe('s is string, not string | null');
+
+    expect(errorOf(`
+      route GET /null {
+        const x: null = null;
+        if (x) { const y: null = x; return <p>{y}</p>; }
+        return <p>no</p>;
+      }
+    `)).toBe('ok');
+  });
 });
 
 describe('#strict files importing each other', () => {
@@ -209,6 +268,14 @@ export const x = 1;`;
     expect(r.server).toContain('import { Card } from "./B.goal";');
     expect(errorOf('import { P } from "./P.goal";\nexport function A() { return <div><P /></div>; }', typesOf)).toBe("./P.goal isn't #strict: a #strict file can import only #strict .goal files");
     expect(errorOf('import Def from "./B.goal";\nexport function A() { return <div><Def /></div>; }', typesOf)).toBe('ok'); // nothing known about it: unchecked
+  });
+
+  it('resolves imported types in local type aliases inside exportsOf', () => {
+    const T = `#strict\nexport type Item = { id: number, label: string };`;
+    const P = `#strict\nimport { Item } from './T.goal';\nimport { helper } from './h.js';\nimport { Loose } from './L.goal';\nimport DefaultT from './T.goal';\ntype Wrap = { item: Item, loose: Missing };\nexport function List({ wrap }: { wrap: Wrap }) { return <p>{wrap.item.label}</p>; }`;
+    const resolve = (s) => (s === './T.goal' ? exportsOf(T, 'T.goal') : s === './L.goal' ? exportsOf('export function Loose() {}', 'L.goal') : null);
+    const info = exportsOf(P, 'P.goal', resolve);
+    expect(show(info.values.get('List').props)).toBe('{ wrap: { item: { id: number, label: string }, loose: unknown } }');
   });
 });
 

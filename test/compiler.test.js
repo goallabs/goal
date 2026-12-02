@@ -1076,6 +1076,20 @@ describe('style blocks', () => {
   it('report a mistake in the CSS at its place in the .goal file', () => {
     expect(errorOf('export const a = 1;\nstyle {\n  @import "x.css";\n}')).toBe('App.goal:3:3: @import goes in a stylesheet under public/, linked from the page');
   });
+
+  it('decodes HTML entities in string props passed to components', async () => {
+    const { r, server } = await load(`
+      export function Badge({ label }) { return <span>{label}</span>; }
+      export function Row({ label }) { return <li>{label}</li>; }
+      export function List({ items }) { return <ul>{items.map((x) => <Row key={x} label="A &amp; B" />)}</ul>; }
+      route GET / { return <div><Badge label="Savings &amp; CBU" /><List items={[1]} /></div>; }
+    `);
+    expect(r.server).not.toContain('&amp;');
+    const html = String(await server._$routes[0].handler({ method: 'GET', path: '/' }, { ctx: (await import('../src/render.js'))._$ctx() }));
+    expect(html).toContain('<span>Savings &amp; CBU</span>');
+    expect(html).toContain('<li>A &amp; B</li>');
+    expect(html).not.toContain('&amp;amp;');
+  });
 });
 
 describe('the package', () => {

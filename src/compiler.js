@@ -892,7 +892,7 @@ function rowComponent(p, cx, tag, row, root) {
     }
     let value;
     if (!v.node) value = t.booleanLiteral(true);
-    else if (v.isStringLiteral()) value = v.node;
+    else if (v.isStringLiteral()) value = t.stringLiteral(v.node.value);
     else if (v.isJSXExpressionContainer()) {
       withCx(cx, { hs: null, inRow: row }, () => inner(v.get('expression'), cx));
       value = v.node.expression;
@@ -1227,7 +1227,7 @@ function componentCall(p, cx, tag, top) {
     }
     let value;
     if (!v.node) value = t.booleanLiteral(true);
-    else if (v.isStringLiteral()) value = v.node;
+    else if (v.isStringLiteral()) value = t.stringLiteral(v.node.value);
     else if (v.isJSXExpressionContainer()) {
       if (top && changes(v.get('expression'), cx)) live = true;
       inner(v.get('expression'), cx);

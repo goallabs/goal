@@ -105,7 +105,8 @@ others alone. A component with state keeps it by its row's key, when other rows 
 row moves. A function prop like `onpick` runs in the component that has the list, for that row.
 
 A component in a row takes props, not children, and goes straight in the row's markup, not inside a
-`{...}` in it.
+`{...}` in it. Likewise, event handlers inside a keyed row go on elements of the row itself (or
+inside a row component), not inside a `{...}` hole in the row.
 
 ## Components inside components
 

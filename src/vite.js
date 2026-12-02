@@ -64,8 +64,13 @@ export function goal({ config = {} } = {}) {
         return { base: slash(relative(root, target)).slice(0, -5), names };
       },
       typesOf: (spec) => {
-        const target = resolve(dirname(file), spec);
-        return exportsOf(readFileSync(target, 'utf8'), slash(relative(root, target)));
+        const typesAt = (from, loading = new Set()) => (s) => {
+          const target = resolve(dirname(from), s);
+          if (loading.has(target)) return null;
+          loading.add(target);
+          return exportsOf(readFileSync(target, 'utf8'), slash(relative(root, target)), typesAt(target, loading));
+        };
+        return typesAt(file)(spec);
       },
     });
   };
