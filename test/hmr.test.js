@@ -190,4 +190,78 @@ describe('live updates in goal dev', () => {
     await vi.waitFor(() => expect(document.getElementById('goal-dev-error').textContent).toBe('Error: boom\n    at route'));
     expect(document.querySelector('p').textContent).toBe('page');
   });
+
+  it('closes the stream on pagehide, reopens on persisted pageshow, and shares one stream via BroadcastChannel', async () => {
+    document.head.innerHTML = '<link rel="stylesheet" href="/style.css">';
+    document.body.innerHTML = '<p>a</p>';
+    const listeners = {};
+    const streams = [];
+    const posted = [];
+    let bcInstance;
+    let lockCb;
+    let released = false;
+    class FakeBC {
+      constructor(name) {
+        this.name = name;
+        bcInstance = this;
+      }
+      postMessage(m) {
+        posted.push(m);
+      }
+    }
+    const w = {
+      BroadcastChannel: FakeBC,
+      navigator: {
+        locks: {
+          request: (_name, cb) => {
+            lockCb = cb;
+            return Promise.resolve(cb()).then(() => {
+              released = true;
+            });
+          },
+        },
+      },
+      addEventListener: (ev, fn) => (listeners[ev] = fn),
+    };
+    hmr(document, w, (url) => {
+      const s = { url, closed: false, close() { this.closed = true; } };
+      streams.push(s);
+      return s;
+    });
+
+    expect(streams).toHaveLength(1);
+    streams[0].onmessage({ data: JSON.stringify({ type: 'css', version: 'v2' }) });
+    expect(posted).toEqual([{ type: 'css', version: 'v2' }]);
+    expect(new URL(document.querySelector('link').href).search).toBe('?v=v2');
+
+    // Non-leader tab receives updates over BroadcastChannel
+    bcInstance.onmessage({ data: { type: 'css', version: 'v3' } });
+    expect(new URL(document.querySelector('link').href).search).toBe('?v=v3');
+
+    // pagehide closes the stream and releases the Web Lock
+    listeners.pagehide();
+    expect(streams[0].closed).toBe(true);
+    await vi.waitFor(() => expect(released).toBe(true));
+
+    // non-persisted pageshow does nothing; persisted pageshow reopens
+    listeners.pageshow({ persisted: false });
+    expect(streams).toHaveLength(1);
+    listeners.pageshow({ persisted: true });
+    expect(streams).toHaveLength(2);
+
+    // if pagehide fired before the lock was granted, it returns immediately without opening a stream
+    const wQueued = {
+      BroadcastChannel: FakeBC,
+      navigator: { locks: { request: (_name, cb) => { lockCb = cb; } } },
+      addEventListener: (ev, fn) => (listeners[ev] = fn),
+    };
+    hmr(document, wQueued, (url) => {
+      const s = { url, close() {} };
+      streams.push(s);
+      return s;
+    });
+    listeners.pagehide();
+    expect(lockCb()).toBe(null);
+    expect(streams).toHaveLength(2);
+  });
 });

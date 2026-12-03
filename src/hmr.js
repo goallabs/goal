@@ -90,8 +90,7 @@ export function hmr(d, w, connect = (url) => new w.EventSource(url)) {
     if (focused) refocus(focused);
   }
 
-  connect('/_goal/hmr').onmessage = (e) => {
-    const m = JSON.parse(e.data);
+  const handle = (m) => {
     if (m.type === 'error') return show(m.message);
     show(null);
     if (m.type === 'update') return update();
@@ -101,4 +100,41 @@ export function hmr(d, w, connect = (url) => new w.EventSource(url)) {
       link.href = u.href;
     }
   };
+
+  // Share one /_goal/hmr stream across tabs (via Web Locks + BroadcastChannel) and close it on
+  // pagehide so open tabs never exhaust the browser's 6 HTTP/1.1 connections per origin.
+  let es;
+  let drop;
+  let dead = false;
+  const stop = () => {
+    dead = true;
+    es?.close?.();
+    es = null;
+    drop?.();
+    drop = null;
+  };
+  const open = (bc) => {
+    es = connect('/_goal/hmr');
+    es.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      bc?.postMessage(m);
+      handle(m);
+    };
+  };
+  const bc = w.BroadcastChannel && w.navigator?.locks ? new w.BroadcastChannel('goal-hmr') : null;
+  if (bc) bc.onmessage = (e) => handle(e.data);
+  const start = () => {
+    if (!bc) return open();
+    w.navigator.locks.request('goal-hmr', () => (dead ? null : new Promise((ok) => { drop = ok; open(bc); })));
+  };
+  start();
+  if (w.addEventListener) {
+    w.addEventListener('pagehide', stop);
+    w.addEventListener('pageshow', (e) => {
+      if (e.persisted && dead) {
+        dead = false;
+        start();
+      }
+    });
+  }
 }
